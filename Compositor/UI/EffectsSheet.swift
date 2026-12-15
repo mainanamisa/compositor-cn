@@ -152,7 +152,7 @@ struct EffectsSheet: View {
     }
 
     @ViewBuilder private var fill: some View {
-        Text("Fill").font(.headline)
+        Text("填充").font(.headline)
         if let effect = session.editingEffects.fill {
             slider("Opacity", value: Binding(get: { CGFloat(effect.opacity * 100) }, set: { value in
                 session.changeEffects { $0.fill?.opacity = Double(value) / 100 }

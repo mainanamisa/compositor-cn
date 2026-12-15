@@ -45,24 +45,24 @@ struct CompositorApp: App {
                     } else if session.filterEdit != nil {
                         // A filter's panel has its own undo, of its settings, apart from the document's. A field being
                         // typed in gives up its typing first, so it shows the settings undone.
-                        Button("Undo") {
+                        Button("撤销") {
                             NSApp.keyWindow?.makeFirstResponder(nil)
                             session.undoFilterChange()
                         }
                             .configuredKeyboardShortcut("z").disabled(!session.canUndoFilterChange)
-                        Button("Redo") {
+                        Button("重做") {
                             NSApp.keyWindow?.makeFirstResponder(nil)
                             session.redoFilterChange()
                         }
                             .configuredKeyboardShortcut("z", modifiers: [.command, .shift]).disabled(!session.canRedoFilterChange)
                     } else if session.hueSaturation != nil {
                         // Hue/Saturation's panel undoes its own settings too.
-                        Button("Undo") {
+                        Button("撤销") {
                             NSApp.keyWindow?.makeFirstResponder(nil)
                             session.undoHueSaturationChange()
                         }
                             .configuredKeyboardShortcut("z").disabled(!session.canUndoHueSaturationChange)
-                        Button("Redo") {
+                        Button("重做") {
                             NSApp.keyWindow?.makeFirstResponder(nil)
                             session.redoHueSaturationChange()
                         }

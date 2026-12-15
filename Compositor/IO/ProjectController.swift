@@ -125,7 +125,7 @@ final class ProjectController {
         if !empty.isEmpty {
             let alert = NSAlert()
             alert.messageText = empty.count == 1 ? "“\(empty[0])” 没有可导出的内容" : "\(empty.count) 个图层没有可导出的内容"
-            alert.informativeText = "A layer with no visible pixels, such as an adjustment layer, isn’t saved as a PNG."
+            alert.informativeText = "没有可见像素的图层（例如调整图层）不会存储为 PNG。"
             alert.addButton(withTitle: "OK")
             _ = await show(alert)
         }
@@ -301,7 +301,7 @@ final class ProjectController {
         guard canStart else { return }
         session.gridPreview = (session.layoutGrid, session.gridAppearance)
         gridPanel.onClose = { [weak self] in self?.cancelGridSettings() }
-        gridPanel.show(title: "Grid Settings", content: GridSettingsSheet(
+        gridPanel.show(title: "网格设置", content: GridSettingsSheet(
             session: session, grid: session.layoutGrid, appearance: session.gridAppearance,
             preview: { [session] grid, appearance in
                 guard session.gridPreview != nil else { return }

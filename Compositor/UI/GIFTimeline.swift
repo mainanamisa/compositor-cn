@@ -67,8 +67,8 @@ struct GIFTimeline: View {
                     .frame(width: 20, height: 18)
             }
             .disabled(!canPlay || requestedFrame != nil)
-            .help(isPlaying ? "Pause" : "Play")
-            .accessibilityLabel(isPlaying ? "Pause" : "Play")
+            .help(isPlaying ? "暂停" : "播放")
+            .accessibilityLabel(isPlaying ? "暂停" : "播放")
 
             Menu { delayMenu } label: {
                 Text(timing.mode == .uniform ? "\(Int(delay.rounded())) ms" : originalDelays())
@@ -76,8 +76,8 @@ struct GIFTimeline: View {
             }
             .menuStyle(.button).buttonStyle(.bordered).menuIndicator(.hidden).fixedSize()
             .disabled(!canEditTiming)
-            .help("How long each frame shows")
-            .accessibilityLabel("Frame delay")
+            .help("每帧显示的时长")
+            .accessibilityLabel("帧延迟")
             .accessibilityValue(timing.mode == .uniform ? "\(Int(delay.rounded())) ms" : originalDelays())
 
             AppSlider(value: Binding(get: { Double(frameNumber) }, set: { value in
@@ -85,11 +85,11 @@ struct GIFTimeline: View {
                 if frames.indices.contains(position) { requestFrame(frames[position].index) }
             }), in: 1...Double(max(1, frames.count)), step: 1)
             .disabled(frames.count < 2)
-            .accessibilityLabel("GIF frame")
+            .accessibilityLabel("GIF 帧")
 
             Text(String(format: "%02d / %02d", frameNumber, frames.count))
                 .monospacedDigit()
-                .accessibilityLabel("Frame \(frameNumber) of \(frames.count)")
+                .accessibilityLabel("第 \(frameNumber) 帧，共 \(frames.count) 帧")
         }
         .padding(.horizontal, 10)
         .frame(height: LayersFooter.height)

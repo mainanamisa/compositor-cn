@@ -50,7 +50,7 @@ struct NavigatorMinimap: View {
             .pointerStyle(.default)
             .accessibilityElement()
             .accessibilityLabel("导航器")
-            .accessibilityHint("Click or drag to move the view")
+            .accessibilityHint("点按或拖动以移动视图")
             .task(id: RenderKey(document: session.document, revision: session.brushRevision)) {
                 // Edits settle first, so a stroke or a drag redraws the picture once, afterwards.
                 if picture != nil { try? await Task.sleep(for: .milliseconds(250)) }
