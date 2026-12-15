@@ -54,21 +54,21 @@ extension KeyboardShortcutTests {
     @Test func hideCompositorAndHideOthersAreTheirOwnEntries() throws {
         let settings = ShortcutSettings(defaults: try defaults())
         let others = try #require(ShortcutDefinition.all.first { $0.original == ShortcutChord("h", 3) })
-        #expect(others.title == "Hide Others")
-        #expect(settings.assigned("Hide Compositor") == nil)
-        settings.save(["Menus:Hide Compositor": ShortcutChord("h", 5)])
-        #expect(settings.assigned("Hide Compositor") == KeyboardShortcut("h", modifiers: [.command, .control]))
+        #expect(others.title == "隐藏其他")
+        #expect(settings.assigned("隐藏 Compositor") == nil)
+        settings.save(["菜单:隐藏 Compositor": ShortcutChord("h", 5)])
+        #expect(settings.assigned("隐藏 Compositor") == KeyboardShortcut("h", modifiers: [.command, .control]))
         #expect(settings.menu("h", modifiers: [.command, .option]) == ShortcutChord("h", 3))
     }
 
     /// A key saved under the old, wrong name was set for ⌥⌘H's item, so it moves to Hide Others, once.
     @Test func aKeySavedUnderTheOldHideNameMovesToHideOthers() throws {
-        let store = try defaults(saving: ["Menus:Hide Compositor": ShortcutChord("j", 3)])
+        let store = try defaults(saving: ["菜单:隐藏 Compositor": ShortcutChord("j", 3)])
         let settings = ShortcutSettings(defaults: store)
         #expect(settings.menu("h", modifiers: [.command, .option]) == ShortcutChord("j", 3))
-        #expect(settings.assigned("Hide Compositor") == nil)
-        settings.save(["Menus:Hide Compositor": ShortcutChord("h", 5)])
-        #expect(ShortcutSettings(defaults: store).assigned("Hide Compositor") != nil, "a key set after the move stays")
+        #expect(settings.assigned("隐藏 Compositor") == nil)
+        settings.save(["菜单:隐藏 Compositor": ShortcutChord("h", 5)])
+        #expect(ShortcutSettings(defaults: store).assigned("隐藏 Compositor") != nil, "a key set after the move stays")
     }
 
     /// A key that types nothing (a dead key on some layouts) must not be taken for an unassigned command's key.
