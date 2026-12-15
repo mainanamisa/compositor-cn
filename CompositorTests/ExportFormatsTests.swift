@@ -26,6 +26,8 @@ struct ExportFormatsTests {
             return (result.data, result.preview)
         case .pdf:
             return (try await ImageExporter.shared.pdfData(raster), raster.image)
+        case .webp:
+            return try await ImageExporter.shared.webp(raster, quality: options.quality)
         default:
             let result = try await ImageExporter.shared.encode(raster, format: format, options: options)
             return (result.data, result.preview)

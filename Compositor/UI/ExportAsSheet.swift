@@ -181,10 +181,10 @@ struct ExportAsSheet: View {
                         HStack {
                             AppSlider(value: $options.quality, in: 0...1, step: 0.01).frame(width: 300)
                             // WebP at 100% is lossless: every pixel kept, as in a PNG.
-                            Text(format == .webp && options.quality >= 1 ? "Lossless" : "\(Int((options.quality * 100).rounded()))%")
+                            Text(format == .webp && options.quality >= 1 ? "无损" : "\(Int((options.quality * 100).rounded()))%")
                                 .monospacedDigit().frame(width: format == .webp ? 60 : 45, alignment: .trailing)
                         }
-                        .help(format == .webp ? "At 100%, WebP is lossless: every pixel is kept, as in a PNG." : "")
+                        .help(format == .webp ? "100% 时 WebP 为无损：每个像素都被保留，与 PNG 一样。" : "")
                     }
                 }
                 if format == .png, deepRaster != nil {

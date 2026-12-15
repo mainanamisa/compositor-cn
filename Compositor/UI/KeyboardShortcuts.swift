@@ -161,8 +161,8 @@ final class ShortcutSettings {
         // name was given to Hide Others, so it moves there once.
         if !defaults.bool(forKey: Self.hideOthersMovedKey) {
             defaults.set(true, forKey: Self.hideOthersMovedKey)
-            if let chord = saved.removeValue(forKey: "Menus:Hide Compositor") {
-                saved["Menus:Hide Others"] = chord
+            if let chord = saved.removeValue(forKey: "菜单:隐藏 Compositor") {
+                saved["菜单:隐藏其他"] = chord
                 if let moved = try? JSONEncoder().encode(saved) { defaults.set(moved, forKey: Self.storageKey) }
             }
         }

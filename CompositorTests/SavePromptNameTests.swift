@@ -15,7 +15,7 @@ import Testing
         let url = folder.appendingPathComponent("Beach Day.png")
         try #require(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])).write(to: url)
         let workspace = ProjectWorkspace()
-        #expect(workspace.current.controller.savePromptName == "Untitled")
+        #expect(workspace.current.controller.savePromptName == "未命名")
         await workspace.receive([url], into: workspace.current.id)
         #expect(workspace.current.title == "Beach Day")
         #expect(workspace.current.controller.savePromptName == "Beach Day")
