@@ -8,8 +8,8 @@ nonisolated enum PSDError: LocalizedError, Equatable {
         switch self {
         case .truncated: "无法读取该 Photoshop 文件，它可能已损坏或不完整"
         case .unsupportedVersion: "此 Photoshop 文件使用了 Compositor 无法读取的格式版本"
-        case .unsupportedColorMode: "只能导入 8 位 RGB 或 CMYK 的 Photoshop 文件"
-        case .unsupportedDepth: "只能导入 8 位 RGB 或 CMYK 的 Photoshop 文件"
+        case .unsupportedColorMode: "只能导入 RGB 或 CMYK 的 Photoshop 文件"
+        case .unsupportedDepth: "只能导入 8 位和 16 位的 Photoshop 文件"
         case .unsupportedCompression: "此 Photoshop 文件使用了不支持的图层压缩方式"
         }
     }
@@ -63,6 +63,9 @@ nonisolated struct PSDRecord: @unchecked Sendable {
     var text: PSDText.Source?
     /// An artboard folder's rectangle on the canvas.
     var artboard: CGRect?
+    /// The layer's effects as Compositor's, and what of them couldn't come across.
+    var effects: LayerEffects?
+    var effectNotes: [String] = []
 }
 
 extension PSDDocument {

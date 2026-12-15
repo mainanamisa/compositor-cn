@@ -146,7 +146,6 @@ struct ContentView: View {
                                     onDuplicateFrame: { await session.duplicateGIFFrame(at: $0, for: gifLayerID) },
                                     onDeleteFrame: { await session.deleteGIFFrames(at: [$0], for: gifLayerID) })
                             .id(gifLayerID)
-                            .frame(height: 110)
                             .releasesFocusOnCommit(session)
                     }
                 }
@@ -169,7 +168,7 @@ struct ContentView: View {
     // Split again for 1.1: the chain outgrew the type checker once more.
     @ViewBuilder private var editorChrome: some View {
         editorStack
-        .background(Color(white: 0.14))
+        .background(CompositorAppearance.editorBackground)
         .background {
             if let applicationDelegate, applicationDelegate.projects.workspace == nil {
                 ProjectWindowBridge(controller: applicationDelegate.projects).frame(width: 0, height: 0)
@@ -204,7 +203,6 @@ struct ContentView: View {
             }
         }
         .onAppear { applicationDelegate?.showEditor = { openWindow(id: "editor") } }
-        .preferredColorScheme(.dark)
         // Canvas Only (F): the canvas runs up under where the title bar was, so no gray strip is left across the top.
         // The toolbar itself is hidden and shown by the window (see `toggleCanvasOnly`), which lays its buttons out
         // again properly; hidden here instead, it came back with the tabs over the window buttons.
@@ -212,11 +210,16 @@ struct ContentView: View {
         .navigationTitle(session.projectURL?.deletingPathExtension().lastPathComponent ?? "未命名")
         .toolbar {
             ToolbarItem(placement: .navigation) {
-                Button { requestNewCanvas() } label: { Label("新建画布", systemImage: "plus") }
+                Button { requestNewCanvas() } label: {
+                    Image(systemName: "plus")
+                }
+                    .buttonStyle(EditorToolbarPillStyle(circular: true))
+                    .accessibilityLabel("新建画布")
                     .help("新建画布 (⌘N)").accessibilityIdentifier("newCanvasToolbar")
                     .disabled(session.isImporting || session.showsBusy || session.levels != nil)
                     .modifier(NewProjectDropTarget(workspace: applicationDelegate?.workspace))
             }
+            .sharedBackgroundVisibility(.hidden)
             ToolbarSpacer(.fixed, placement: .navigation)
             if let workspace = applicationDelegate?.workspace {
                 ToolbarItem(placement: .navigation) {
@@ -232,26 +235,26 @@ struct ContentView: View {
             // Without this spacer, the growing tab strip pushes the primary actions left.
             ToolbarSpacer(.flexible, placement: .navigation)
             ToolbarItem(placement: .primaryAction) {
-                Button("适应") { session.fit() }.help("使画布适应窗口 (⌘0)")
-                    .accessibilityIdentifier("fitCanvas").disabled(session.document == nil)
-                    .padding(.horizontal, 4)
-            }
-            ToolbarItem(placement: .primaryAction) {
-                Button("100%") { session.zoom(to: 1) }.help("实际像素 (⌘1)")
-                    .accessibilityIdentifier("actualPixels").disabled(session.document == nil)
-                    .padding(.horizontal, 4)
-            }
-            ToolbarItem(placement: .primaryAction) {
-                HStack(spacing: 0) {
+                HStack(spacing: 6) {
+                    Button("适应") { session.fit() }
+                        .help("使画布适应窗口 (⌘0)").accessibilityIdentifier("fitCanvas")
+                    Button { session.zoom(to: 1) } label: {
+                        Text("100%").padding(.horizontal, 8)
+                    }
+                        .help("实际像素 (⌘1)").accessibilityIdentifier("actualPixels")
                     Button { session.zoomKeyboard(by: 1) } label: {
                         Image(systemName: "plus.magnifyingglass")
-                    }.help("放大 (⌘+)").disabled(session.document == nil)
+                    }
+                    .help("放大 (⌘+)").accessibilityLabel("放大")
                     Button { session.zoomKeyboard(by: -1) } label: {
                         Image(systemName: "minus.magnifyingglass")
-                    }.help("缩小 (⌘−)").disabled(session.document == nil)
+                    }
+                    .help("缩小 (⌘−)").accessibilityLabel("缩小")
                 }
-                .padding(.horizontal, 4)
+                .buttonStyle(EditorToolbarPillStyle())
+                .disabled(session.document == nil)
             }
+            .sharedBackgroundVisibility(.hidden)
         }
     }
 
@@ -323,16 +326,14 @@ struct ContentView: View {
         }
         .alert("导入未能完成", isPresented: Binding(
             get: { session.importError != nil }, set: { if !$0 { session.importError = nil } })) {
-                // No cancel role: an alert with only a cancel button gets a second OK of its own.
-                Button("好") { session.importError = nil }
+                // No buttons: SwiftUI's own single OK, which clears the error through the binding. A button of ours got a
+                // second OK beside it.
             } message: { Text(session.importError ?? "") }
         .alert("无法绘画", isPresented: Binding(get: { session.brushError != nil },
             set: { if !$0 { session.brushError = nil } })) {
-                Button("好") { session.brushError = nil }
             } message: { Text(session.brushError ?? "") }
         .alert("无法裁剪", isPresented: Binding(get: { session.cropError != nil },
             set: { if !$0 { session.cropError = nil } })) {
-                Button("好") { session.cropError = nil }
             } message: { Text(session.cropError ?? "") }
     }
     private func requestNewCanvas() {
@@ -464,6 +465,15 @@ private struct ArrowStepping: ViewModifier {
     private func refresh() {
         stepper.value = value
         stepper.change = change
+    }
+}
+
+enum ArrowStep {
+    /// What Up and Down add in a field over `range`: 1, unless that would cross a narrow range in a few presses
+    /// (Gamma, an offset), then a tenth or a hundredth.
+    static func step(in range: ClosedRange<Double>) -> Double {
+        let span = range.upperBound - range.lowerBound
+        return span >= 10 ? 1 : span > 1 ? 0.1 : 0.01
     }
 }
 

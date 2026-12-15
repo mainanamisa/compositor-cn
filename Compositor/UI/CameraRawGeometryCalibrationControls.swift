@@ -9,11 +9,10 @@ struct CameraRawGeometryControls: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Upright 校正").font(.subheadline)
-            Picker("Upright", selection: uprightBinding) {
-                ForEach(CameraRawUprightMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            CompositorSegmentedPicker("Upright", selection: uprightBinding,
+                                     options: CameraRawUprightMode.allCases) {
+                Text($0.rawValue)
             }
-            .labelsHidden()
-            .pickerStyle(.segmented)
             .help("关闭时保持图片原样。引导模式按你在图片上绘制的线条校正。")
             if raw.geometry.upright == .guided {
                 Button {
@@ -77,6 +76,9 @@ struct CameraRawGeometryControls: View {
                                             set: { newValue in update { $0.cameraRaw.geometry[keyPath: key] = newValue } }),
                       format: .number.precision(.fractionLength(0)))
                 .frame(width: 56).textFieldStyle(.roundedBorder).multilineTextAlignment(.trailing).help(help)
+                .arrowSteps(value: { raw.geometry[keyPath: key] }, change: { stepped in
+                    update { $0.cameraRaw.geometry[keyPath: key] = min(range.upperBound, max(range.lowerBound, stepped.rounded())) }
+                })
         }
     }
 
@@ -136,6 +138,10 @@ struct CameraRawCalibrationControls: View {
                                             set: { newValue in update { $0.cameraRaw.calibration[keyPath: key] = newValue } }),
                       format: .number.precision(.fractionLength(0)))
                 .frame(width: 56).textFieldStyle(.roundedBorder).multilineTextAlignment(.trailing).help(help)
+                .arrowSteps(value: { raw.calibration[keyPath: key] }, change: { stepped in
+                    let range = CameraRawCalibrationSettings.toneRange
+                    update { $0.cameraRaw.calibration[keyPath: key] = min(range.upperBound, max(range.lowerBound, stepped.rounded())) }
+                })
         }
     }
 

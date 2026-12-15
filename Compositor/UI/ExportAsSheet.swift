@@ -98,11 +98,11 @@ struct ExportAsSheet: View {
         zoom ?? JPEGPreview.fitZoom(width: width, height: height, in: JPEGPreview.frame, displayScale: displayScale)
     }
 
-    var body: some View { sheet.roundedControls() }
+    var body: some View { sheet.roundedControls().panelSurface() }
     @ViewBuilder private var sheet: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 8) {
-                Text("导出为").font(.title2.bold())
+                Text("导出为").font(.title2.bold()).modifier(PanelTitleColor())
                 Spacer()
                 if format == .gif, let result, result.durations.count > 1 {
                     Button {
@@ -143,10 +143,10 @@ struct ExportAsSheet: View {
                     // The everyday formats side by side, JPEG first; the rest (PDF, and EXR with an HDR layer) in a menu beside them,
                     // which takes the chosen one's name.
                     HStack(spacing: 12) {
-                        Picker("格式", selection: $format) {
-                            ForEach([ExportFormat.jpeg, .png], id: \.self) { Text($0.rawValue).tag($0) }
-                        }
-                        .pickerStyle(.segmented).labelsHidden().fixedSize()
+                        CompositorSegmentedPicker("格式", selection: $format,
+                                                 options: [ExportFormat.jpeg, .png]) {
+                            Text($0.rawValue)
+                        }.fixedSize()
                         moreFormats
                     }
                 }
@@ -175,19 +175,23 @@ struct ExportAsSheet: View {
                             .frame(maxWidth: 420, alignment: .leading)
                     }
                 }
-                if format == .jpeg {
+                if format == .jpeg || format == .webp {
                     GridRow {
                         Text("质量")
                         HStack {
                             AppSlider(value: $options.quality, in: 0...1, step: 0.01).frame(width: 300)
-                            Text("\(Int((options.quality * 100).rounded()))%").monospacedDigit().frame(width: 45, alignment: .trailing)
+                            // WebP at 100% is lossless: every pixel kept, as in a PNG.
+                            Text(format == .webp && options.quality >= 1 ? "Lossless" : "\(Int((options.quality * 100).rounded()))%")
+                                .monospacedDigit().frame(width: format == .webp ? 60 : 45, alignment: .trailing)
                         }
+                        .help(format == .webp ? "At 100%, WebP is lossless: every pixel is kept, as in a PNG." : "")
                     }
                 }
                 if format == .png, deepRaster != nil {
                     GridRow {
                         Text("位深")
                         Toggle("每通道 16 位", isOn: $sixteenBit)
+                            .toggleStyle(.checkbox)
                             .help("保留 16 位图层的全部精度，文件约为两倍大")
                     }
                 }
@@ -222,16 +226,17 @@ struct ExportAsSheet: View {
                 if format == .gif {
                     GridRow {
                         Text("循环")
-                        Picker("循环", selection: $gifOptions.loopsForever) {
-                            Text("永远").tag(true)
-                            Text("一次").tag(false)
-                        }.pickerStyle(.segmented).labelsHidden().fixedSize()
+                        CompositorSegmentedPicker("循环", selection: $gifOptions.loopsForever,
+                                                 options: [true, false]) {
+                            $0 ? Text("永远") : Text("一次")
+                        }.fixedSize()
                             .disabled(!gifHasAnimation)
                     }
                     GridRow {
                         Text("透明度")
                         Toggle("保留透明区域", isOn: $gifOptions.keepsTransparency)
-                            .help("GIF 只保留完全透明或完全不透明的像素；半透明边缘按 50% 阈值处理")
+                            .toggleStyle(.checkbox)
+                            .help("GIF 只保留完全透明或完全不透明的像素；半透明边缘按 50% 阈值处理。")
                     }
                     GridRow {
                         Text("帧")
@@ -264,7 +269,7 @@ struct ExportAsSheet: View {
                 Button("取消") { DialogColorSwatch.closePicker(session); finish(nil) }.configuredNativeShortcut(.escape)
                 Button("导出…") {
                     DialogColorSwatch.closePicker(session)
-                    if format == .jpeg { UserDefaults.standard.set(options.quality, forKey: Self.qualityKey) }
+                    if format == .jpeg || format == .webp { UserDefaults.standard.set(options.quality, forKey: Self.qualityKey) }
                     if format == .channelPack, let snapshot { Self.channelChoices[snapshot.manifest.documentID] = channels }
                     if let result { finish((result.data, result.settings.format)) }
                 }
@@ -327,6 +332,7 @@ struct ExportAsSheet: View {
                 case .jpeg:
                     let encoded = try await ImageExporter.shared.jpeg(sized, options: requested.options, cmyk: requested.cmyk)
                     (data, preview) = (encoded.data, encoded.preview)
+                case .webp: (data, preview) = try await ImageExporter.shared.webp(sized, quality: requested.options.quality)
                 case .tiff:
                     let matte = CGColor(srgbRed: requested.options.red, green: requested.options.green, blue: requested.options.blue, alpha: 1)
                     (data, preview) = try await ImageExporter.shared.tiffData(sized, cmyk: requested.cmyk, matte: matte)
@@ -416,14 +422,16 @@ struct ExportAsSheet: View {
     @ViewBuilder private var moreFormats: some View {
         let others = formats.filter { $0 != .png && $0 != .jpeg }
         let chosen = others.contains(format)
-        let menu = Menu(chosen ? format.rawValue : "更多") {
+        let menu = Menu {
             Picker("更多格式", selection: $format) {
                 ForEach(others, id: \.self) { Text($0.rawValue).tag($0) }
             }
             .pickerStyle(.inline).labelsHidden()
+        } label: {
+            Text(chosen ? format.rawValue : "More")
         }
         .menuStyle(.button).fixedSize()
-        .help("其他格式：TIFF、PDF 和 GIF\(others.contains(.exr) ? "，以及保留高光的 EXR" : "")，用于游戏贴图的 Channel Pack，以及为 Photoshop 保留图层的 PSD")
+        .help("其他格式：用于网页的 WebP、TIFF、PDF 和 GIF\(others.contains(.exr) ? "，以及保留高光的 EXR" : "")，用于游戏贴图的 Channel Pack，以及为 Photoshop 保留图层的 PSD")
         if chosen { menu.buttonStyle(.borderedProminent) } else { menu.buttonStyle(.bordered) }
     }
 
@@ -455,6 +463,7 @@ struct ExportAsSheet: View {
     private func sizeField(_ value: Int, set: @escaping (Int) -> Void) -> some View {
         TextField("", value: Binding(get: { value }, set: set), format: .number.grouping(.never))
             .frame(width: 64).multilineTextAlignment(.trailing)
+            .arrowSteps(value: { Double(value) }, change: { set(max(1, Int($0.rounded()))) })
     }
     /// Both sides follow one, keeping the canvas's proportions, within the export limits.
     private func setWidth(_ value: Int) { setScale(Double(value) / Double(raster.image.width)) }
@@ -499,6 +508,7 @@ struct JPEGPreview: View {
     let pixelHeight: Int
     @Binding var zoom: Double?
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.colorScheme) private var colorScheme
     @State private var position = ScrollPosition()
     @State private var offset = CGPoint.zero
     @State private var dragStart: CGPoint?
@@ -521,7 +531,7 @@ struct JPEGPreview: View {
                     // Nearest-neighbor from 100% up, so each pixel of the JPEG and its artifacts shows as it is.
                     Image(decorative: image, scale: 1).resizable().interpolation(zoom >= 1 ? .none : .high)
                         .frame(width: size.width, height: size.height)
-                        .background { Self.checkerboard }
+                        .background { checkerboard }
                         .frame(minWidth: geometry.size.width, minHeight: geometry.size.height)
                 }
                 .scrollIndicators(.visible)
@@ -540,7 +550,7 @@ struct JPEGPreview: View {
                 .pointerStyle(dragStart == nil ? .grabIdle : .grabActive)
             } else {
                 Image(decorative: image, scale: 1).resizable().interpolation(.high).scaledToFit()
-                    .background { Self.checkerboard }
+                    .background { checkerboard }
                     .frame(width: geometry.size.width, height: geometry.size.height)
                     .contentShape(Rectangle())
                     .onTapGesture(count: 2) { self.zoom = 1 }
@@ -550,17 +560,27 @@ struct JPEGPreview: View {
 
     /// The canvas's checkerboard behind the image, 10-point squares of two grays, so a transparent PNG shows where its
     /// edges are and what's see-through. A small tile repeated, however far the preview is zoomed.
-    private static let checkerboard: some View = Image(nsImage: {
+    private var checkerboard: Image {
+        return colorScheme == .light ? Self.lightCheckerboard : Self.darkCheckerboard
+    }
+    private static let lightCheckerboard = grayCheckerboard(CompositorAppearance.lightCheckerboard)
+    private static let darkCheckerboard = grayCheckerboard(CompositorAppearance.darkCheckerboard)
+
+    private static func grayCheckerboard(_ tones: (base: CGFloat, alternate: CGFloat)) -> Image {
+        checkerboardTile((NSColor(white: tones.base, alpha: 1), NSColor(white: tones.alternate, alpha: 1)))
+    }
+
+    private static func checkerboardTile(_ tones: (base: NSColor, alternate: NSColor)) -> Image {
         let tile = NSImage(size: NSSize(width: 20, height: 20), flipped: false) { _ in
-            NSColor(white: 0.30, alpha: 1).setFill()
+            tones.base.setFill()
             NSRect(x: 0, y: 0, width: 20, height: 20).fill()
-            NSColor(white: 0.35, alpha: 1).setFill()
+            tones.alternate.setFill()
             NSRect(x: 0, y: 10, width: 10, height: 10).fill()
             NSRect(x: 10, y: 0, width: 10, height: 10).fill()
             return true
         }
-        return tile
-    }()).resizable(resizingMode: .tile)
+        return Image(nsImage: tile).resizable(resizingMode: .tile)
+    }
 
     /// The image's size on screen at `zoom`, in points.
     private func shownSize(_ zoom: Double) -> CGSize {

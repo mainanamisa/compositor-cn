@@ -29,6 +29,10 @@ struct ColorRangeSheet: View {
                 AppSlider(value: fuzziness, in: ColorRangeEdit.fuzzinessRange)
                 TextField("颜色容差", value: fuzziness, format: .number.precision(.fractionLength(0)))
                     .frame(width: 48).textFieldStyle(.roundedBorder).multilineTextAlignment(.trailing)
+                    .arrowSteps(value: { fuzziness.wrappedValue }, change: {
+                        fuzziness.wrappedValue = min(ColorRangeEdit.fuzzinessRange.upperBound,
+                                                     max(ColorRangeEdit.fuzzinessRange.lowerBound, $0.rounded()))
+                    })
             }
             .help("颜色与已选取颜色相差多远仍会被选中")
             Toggle("反相", isOn: Binding(get: { edit?.invert ?? false }, set: { edit?.invert = $0; session.updateColorRange() }))

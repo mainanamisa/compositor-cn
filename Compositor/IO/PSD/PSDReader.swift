@@ -42,13 +42,17 @@ nonisolated enum PSDReader {
               canvasWidth * canvasHeight <= DocumentLimits.maxSurfacePixels else {
             throw ImageImportError.tooLarge
         }
-        guard depth == 8 else { throw PSDError.unsupportedDepth }
+        // 16-bit layers come in as 16-bit layers (`DeepLayer`); their masks, and CMYK, at 8 bits.
+        guard depth == 8 || depth == 16 else { throw PSDError.unsupportedDepth }
+        let bytesPerSample = Int(depth) / 8
         // RGB, or CMYK, whose layers come in as RGB through the file's own profile (Photoshop's color mode 4).
         guard mode == 3 || mode == 4 else { throw PSDError.unsupportedColorMode }
         try cursor.skip(Int(try cursor.u32()))
         let resourcesLength = Int(try cursor.u32())
         let resourcesEnd = cursor.offset + resourcesLength
         var resolution = 72.0
+        // Photoshop's global light, which effects set to use it take their angle from.
+        var globalAngle = 120.0
         var iccData: Data?
         while cursor.offset + 12 <= resourcesEnd {
             let signature = try cursor.string(4)
@@ -64,6 +68,7 @@ nonisolated enum PSDReader {
                 if !resolution.isFinite || resolution < 1 { resolution = 72 }
                 resolution = min(9600, max(1, resolution))
             }
+            if id == 1037, length >= 4 { globalAngle = Double(Int32(bitPattern: try cursor.u32())) }
             if id == 1039, length > 0 { iccData = try cursor.bytes(length) }
             cursor.offset = dataStart + length
             if length % 2 == 1 { try cursor.skip(1) }
@@ -96,13 +101,13 @@ nonisolated enum PSDReader {
         var usedPixels = 0
         for index in raw.indices {
             try decodeChannels(&cursor, layer: &raw[index], remainingPixels: remainingPixels - usedPixels, isPSB: isPSB,
-                               cmyk: cmykProfile)
+                               cmyk: cmykProfile, bytesPerSample: bytesPerSample)
             if let image = raw[index].image { usedPixels += image.width * image.height }
         }
         cursor.offset = layerSectionEnd
         return PSDDocument(width: canvasWidth, height: canvasHeight, resolution: resolution, cmykProfile: cmykProfile,
                            layers: try assemble(raw, canvas: CGSize(width: canvasWidth, height: canvasHeight),
-                                                remainingPixels: remainingPixels - usedPixels))
+                                                remainingPixels: remainingPixels - usedPixels, globalAngle: globalAngle))
     }
 
     private struct RawLayer {
@@ -292,7 +297,7 @@ nonisolated enum PSDReader {
     }
 
     private static func decodeChannels(_ cursor: inout PSDCursor, layer: inout RawLayer, remainingPixels: Int, isPSB: Bool,
-                                       cmyk: CMYKProfile? = nil) throws {
+                                       cmyk: CMYKProfile? = nil, bytesPerSample: Int = 1) throws {
         var planes: [Int: [UInt8]] = [:]
         let width = max(0, layer.right - layer.left)
         let height = max(0, layer.bottom - layer.top)
@@ -317,14 +322,25 @@ nonisolated enum PSDReader {
             let targetH = isMask ? maskHeight : height
             let crop = isMask ? layer.maskCrop : layer.imageCrop
             if targetW > 0, targetH > 0 {
-                planes[channel.id] = try PSDChannelCoder.decode(compression: compression, width: sourceW, height: sourceH,
-                                                                 data: payload, largeDocument: isPSB, crop: crop)
+                var plane = try PSDChannelCoder.decode(compression: compression, width: sourceW, height: sourceH,
+                                                       data: payload, largeDocument: isPSB, crop: crop,
+                                                       bytesPerSample: bytesPerSample)
+                if bytesPerSample == 2, isMask || cmyk != nil { plane = PSDChannelCoder.eightBit(plane) }
+                planes[channel.id] = plane
             }
         }
         if layer.hasMask, maskWidth > 0, maskHeight > 0, let gray = planes[-2], gray.count >= maskWidth * maskHeight {
             layer.maskImage = try PSDChannelCoder.maskImage(width: maskWidth, height: maskHeight, gray: gray)
         }
         guard width > 0, height > 0 else { return }
+        if bytesPerSample == 2, cmyk == nil {
+            let count = width * height * 2
+            let none = [UInt8](repeating: 0, count: count), full = [UInt8](repeating: 255, count: count)
+            let red = planes[0] ?? none, green = planes[1] ?? none, blue = planes[2] ?? none, alpha = planes[-1] ?? full
+            guard [red, green, blue, alpha].allSatisfy({ $0.count >= count }) else { throw PSDError.truncated }
+            layer.image = try PSDChannelCoder.rgbaImage16(width: width, height: height, red: red, green: green, blue: blue, alpha: alpha)
+            return
+        }
         let opaque = [UInt8](repeating: 255, count: width * height)
         let black = [UInt8](repeating: 0, count: width * height)
         var red = planes[0] ?? black
@@ -345,7 +361,7 @@ nonisolated enum PSDReader {
         layer.image = try PSDChannelCoder.rgbaImage(width: width, height: height, red: red, green: green, blue: blue, alpha: alpha)
     }
 
-    private static func assemble(_ raw: [RawLayer], canvas: CGSize, remainingPixels: Int) throws -> [PSDRecord] {
+    private static func assemble(_ raw: [RawLayer], canvas: CGSize, remainingPixels: Int, globalAngle: Double) throws -> [PSDRecord] {
         var result: [PSDRecord] = []
         var groups: [UUID] = []
         var remaining = max(0, remainingPixels)
@@ -365,12 +381,12 @@ nonisolated enum PSDReader {
             record.clipping = layer.clipping
             record.kind = kind(layer, isGroup: isGroup)
             record.croppedToCanvas = layer.cropped
-            let hasEffects = record.kind == .effects || layer.extra.keys.contains(where: { ["lfx2", "lrFX", "lmfx"].contains($0) })
-            if hasEffects, layer.fill != 255 {
-                record.opacity = Double(layer.opacity) / 255
-            } else {
-                record.opacity = (Double(layer.opacity) / 255) * (Double(layer.fill) / 255)
+            if !isGroup, let effects = PSDEffects.parse(extra: layer.extra, fill: layer.fill, globalAngle: globalAngle) {
+                record.effects = effects.effects.isEmpty ? nil : effects.effects
+                record.effectNotes = effects.notes
             }
+            // Fill comes in as the Fill effect alongside the others; without them it is the same as fading the layer.
+            record.opacity = (Double(layer.opacity) / 255) * (record.effects != nil ? 1 : Double(layer.fill) / 255)
             record.bounds = isGroup
                 ? CGRect(origin: .zero, size: canvas)
                 : CGRect(x: layer.left, y: layer.top,

@@ -2,6 +2,8 @@ import SwiftUI
 
 /// View > Grid Settings…: every change shows on the canvas at once through `preview`; Cancel puts back what was there.
 struct GridSettingsSheet: View {
+    static let colorPickerTitle = "网格颜色"
+
     let session: EditorSession
     let preview: (LayoutGrid, GridAppearance) -> Void
     let finish: ((LayoutGrid, GridAppearance)?) -> Void
@@ -48,17 +50,14 @@ struct GridSettingsSheet: View {
         appearance.opacity = min(max(value, GridAppearance.opacityRange.lowerBound), GridAppearance.opacityRange.upperBound)
     }
 
-    var body: some View { sheet.roundedControls() }
-
-    @ViewBuilder private var sheet: some View {
+    var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text("网格").font(.title2.bold())
             HStack {
                 Text("颜色").frame(width: 110, alignment: .leading)
                 Picker("颜色", selection: $appearance.preset) {
                     ForEach(GridAppearance.Preset.allCases) { Text($0.displayName).tag($0) }
                 }.labelsHidden()
-                DialogColorSwatch(title: "网格颜色", color: swatchColor, session: session)
+                DialogColorSwatch(title: Self.colorPickerTitle, color: swatchColor, session: session)
                     .help("选取自定义网格颜色")
             }
             HStack {
@@ -82,19 +81,26 @@ struct GridSettingsSheet: View {
                 Text("网格线间隔").frame(width: 110, alignment: .leading)
                     .scrubbable(sensitivity: 1, value: $spacing, range: LayoutGrid.spacingRange)
                 TextField("网格线间隔", value: $spacing, format: .number)
+                    .arrowSteps(value: { Double(spacing) }, change: {
+                        spacing = min(LayoutGrid.spacingRange.upperBound, max(LayoutGrid.spacingRange.lowerBound, Int($0.rounded())))
+                    })
                 Text("像素").foregroundStyle(.secondary)
             }
             HStack {
                 Text("子网格").frame(width: 110, alignment: .leading)
                     .scrubbable(sensitivity: 0.2, value: $subdivisions, range: LayoutGrid.subdivisionRange)
                 TextField("子网格", value: $subdivisions, format: .number)
+                    .arrowSteps(value: { Double(subdivisions) }, change: {
+                        subdivisions = min(LayoutGrid.subdivisionRange.upperBound,
+                                           max(LayoutGrid.subdivisionRange.lowerBound, Int($0.rounded())))
+                    })
             }
             Text(valid ? "每 \(Double(grid.step).formatted(.number.precision(.fractionLength(0...2)))) 像素一条子网格线。"
                        : "网格线间隔须为 \(LayoutGrid.spacingRange.lowerBound)–\(LayoutGrid.spacingRange.upperBound.formatted()) 像素，子网格数为 \(LayoutGrid.subdivisionRange.lowerBound)–\(LayoutGrid.subdivisionRange.upperBound)，且不超过网格线之间的像素数。")
                 .foregroundStyle(valid ? Color.secondary : Color.orange).font(.callout)
                 .fixedSize(horizontal: false, vertical: true)
             HStack {
-                Button("取消") { DialogColorSwatch.closePicker(session); finish(nil) }.configuredNativeShortcut(.escape)
+                Button("取消") { finish(nil) }.configuredNativeShortcut(.escape)
                 Button("恢复默认") {
                     spacing = LayoutGrid().spacing
                     subdivisions = LayoutGrid().subdivisions
@@ -107,7 +113,7 @@ struct GridSettingsSheet: View {
                 Spacer()
                 Button("确定") {
                     guard valid else { return }
-                    DialogColorSwatch.closePicker(session)
+                    DialogColorSwatch.closePicker(session, title: Self.colorPickerTitle)
                     finish((grid, appearance))
                 }
                 .configuredNativeShortcut(.return)

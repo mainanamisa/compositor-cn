@@ -14,6 +14,7 @@ struct EffectsSheet: View {
             case .innerShadow: innerShadow
             case .outerGlow: outerGlow
             case .innerGlow: innerGlow
+            case .fill: fill
             }
             Divider()
             HStack {
@@ -45,12 +46,12 @@ struct EffectsSheet: View {
             }), range: 0...100, unit: "%")
             HStack(spacing: 10) {
                 Text("位置").frame(width: 64, alignment: .leading)
-                Picker("位置", selection: Binding(get: { effect.inside }, set: { inside in
+                CompositorSegmentedPicker("位置", selection: Binding(get: { effect.inside }, set: { inside in
                     session.changeEffects { $0.stroke?.inside = inside }
-                })) {
-                    Text("外部").tag(false)
-                    Text("内部").tag(true)
-                }.pickerStyle(.segmented).labelsHidden().fixedSize()
+                }),
+                                         options: [false, true]) {
+                    $0 ? Text("内部") : Text("外部")
+                }.fixedSize()
                 Spacer()
             }
         }
@@ -146,6 +147,15 @@ struct EffectsSheet: View {
             }), range: 0...100, inputRange: 0...500, unit: "px")
             slider("不透明度", value: Binding(get: { CGFloat(effect.opacity * 100) }, set: { value in
                 session.changeEffects { $0.innerGlow?.opacity = Double(value) / 100 }
+            }), range: 0...100, unit: "%")
+        }
+    }
+
+    @ViewBuilder private var fill: some View {
+        Text("填充").font(.headline)
+        if let effect = session.editingEffects.fill {
+            slider("Opacity", value: Binding(get: { CGFloat(effect.opacity * 100) }, set: { value in
+                session.changeEffects { $0.fill?.opacity = Double(value) / 100 }
             }), range: 0...100, unit: "%")
         }
     }

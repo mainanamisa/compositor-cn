@@ -6,6 +6,24 @@ nonisolated enum SpotHealingMode: String, CaseIterable, Sendable, Hashable {
     case proximityMatch = "近似匹配"
 }
 
+/// The Brush's tips. Each works as it is, with nothing to set: the Airbrush is the soft round brush, with Hardness to
+/// firm it up; the Pen lays smooth ink that tapers at its ends and with a pen's pressure; the Pencil lays graphite that
+/// catches on the paper's grain and builds up as it goes over itself.
+nonisolated enum BrushKind: String, CaseIterable, Sendable {
+    case airbrush = "Airbrush"
+    case pen = "Pen"
+    case pencil = "Pencil"
+    var symbol: String { self == .airbrush ? "aqi.medium" : self == .pen ? "scribble.variable" : "pencil" }
+    /// The tip's name in the UI. The raw value stays English: it is stored in brush settings.
+    var displayName: String {
+        switch self {
+        case .airbrush: "喷枪"
+        case .pen: "钢笔"
+        case .pencil: "铅笔"
+        }
+    }
+}
+
 nonisolated struct BrushSettings: Sendable {
     var diameter: CGFloat = 40
     var hardness: CGFloat = 1
@@ -31,6 +49,10 @@ nonisolated struct BrushSettings: Sendable {
     /// Off for hard, pixel-sharp edges, like a pencil: each pixel is painted fully or not at all.
     var antialiased = true
 
+    var kind = BrushKind.airbrush
+    /// The stroke is drawn with a pen, whose pressure the Pen and Pencil follow; a mouse's they shape themselves.
+    var fromPen = false
+
     var usesAirbrushFalloff = false
     private var feather: CGFloat {
         usesAirbrushFalloff && antialiased ? (1 - hardness) * (1 - hardness) : 0
@@ -39,14 +61,22 @@ nonisolated struct BrushSettings: Sendable {
     var tipDiameter: CGFloat { diameter * (1 + 0.35 * feather) }
     // Shared by software dabs and Metal's continuous deposition integral.
     var dabSpacing: CGFloat {
-        max(0.25, tipDiameter * (hardness >= 1 ? 0.015 : 0.025 + 0.135 * feather))
+        kind == .pencil ? max(0.25, tipDiameter * 0.1)
+            : max(0.25, tipDiameter * (hardness >= 1 ? 0.015 : 0.025 + 0.135 * feather))
     }
 
     /// What a press of `pressure` (0–1) does to the tip: its size as a share of the full diameter, and its strength.
+    /// For the Pen, `pressure` is the width the stroke has already worked out (see `BrushStroke.penWidth`); for the
+    /// Pencil, a pen's press sets how much graphite goes down, and a little of its width.
     func dynamics(_ pressure: CGFloat) -> (scale: CGFloat, strength: CGFloat) {
         let pressure = pressure.isFinite ? min(1, max(0, pressure)) : 1
-        // Never smaller than a pixel across, so the lightest touch still leaves a line.
-        return (pressureSize ? max(pressure, min(1, 1 / diameter)) : 1, pressureOpacity ? pressure : 1)
+        switch kind {
+        case .pen: return (max(pressure, min(1, 0.5 / diameter)), 1)
+        case .pencil: return fromPen ? (0.7 + 0.3 * pressure, 0.15 + 1.6 * pow(pressure, 1.5)) : (1, 1)
+        case .airbrush:
+            // Never smaller than a pixel across, so the lightest touch still leaves a line.
+            return (pressureSize ? max(pressure, min(1, 1 / diameter)) : 1, pressureOpacity ? pressure : 1)
+        }
     }
 }
 
@@ -212,13 +242,24 @@ final class BrushStroke {
     var editName: String?
     /// The last drawing laid over the whole canvas (a gradient, a fill, a clear), in document coordinates, to draw again
     /// into a 16-bit layer's 16-bit pixels when the edit is committed (`BrushCommit`), rather than taking its 8-bit tiles.
-    private var canvasPaint: (draw: (CGContext) throws -> Void, withinSource: Bool)?
+    private var canvasPaint: (draw: (CGContext) throws -> Void, withinSource: Bool, region: CGRect)?
     private var allocatedBounds: CGRect?
     private var previous: CGPoint?
     private var samples: [CGPoint] = []
     /// The pen pressure at each of `samples`, 1 for a mouse.
     private var pressures: [CGFloat] = []
     private var previousPressure: CGFloat = 1
+    /// The Pen: how far along the stroke each of `samples` is, in document pixels; how far it has come in all, and
+    /// where its last sample was; and its width with a mouse, eased as the mouse speeds up and slows down.
+    private var arcs: [CGFloat] = []
+    private var penTravel: CGFloat = 0
+    private var penLast: CGPoint?
+    private var penEase: CGFloat = 1
+    /// A piece of the Pen's line, with its width (a share of the size) and its place along the stroke at each end.
+    private struct PenPiece { var a: CGPoint, b: CGPoint, width: (CGFloat, CGFloat), arc: (CGFloat, CGFloat) }
+    /// The Pen with a mouse: the pieces laid but not yet settled. The last stretch stays provisional, to taper if the
+    /// stroke ends there, and so does the start, until the stroke is long enough for its own taper to be known.
+    private var penPending: [PenPiece] = []
     /// Coverage under the provisional tail; nil where the tile had no coverage yet.
     private var tailBackup: [Int: CGImage?] = [:]
     private var distanceToNext: CGFloat = 0
@@ -290,12 +331,12 @@ final class BrushStroke {
         let square = abs(pixelToDocument.b) < 1e-9 && abs(pixelToDocument.c) < 1e-9
             && scaleX > 1e-9 && abs(scaleX - scaleY) < 1e-9
         let gridDiameter = settings.tipDiameter / scaleX
-        gridTip = gpu == nil && settings.antialiased && square && gridDiameter >= 1 && gridDiameter <= Self.gridTipLimit
+        gridTip = gpu == nil && settings.kind != .pencil && settings.antialiased && square && gridDiameter >= 1 && gridDiameter <= Self.gridTipLimit
             ? try Self.tip(diameter: gridDiameter, hardness: settings.hardness, falloff: falloff) : nil
         // Drawn through the tile transform, the stamp is rendered as finely as the layer's pixels: magnified onto
         // the finer grid of a scaled-down layer, it left blocky dabs that showed once the layer was scaled back up.
         let stampDiameter = settings.tipDiameter / min(1, scaleX, scaleY)
-        stamp = gpu == nil && settings.antialiased && gridTip == nil && stampDiameter <= Self.stampLimit
+        stamp = gpu == nil && settings.kind != .pencil && settings.antialiased && gridTip == nil && stampDiameter <= Self.stampLimit
             ? try Self.tip(diameter: stampDiameter, hardness: settings.hardness, falloff: falloff) : nil
     }
 
@@ -325,9 +366,12 @@ final class BrushStroke {
     /// then erased and replaced by the curve when the next sample arrives or on `flush()`.
     func append(_ point: CGPoint, pressure: CGFloat = 1) throws {
         guard point.x.isFinite, point.y.isFinite, abs(point.x) <= 10_000_000, abs(point.y) <= 10_000_000 else { return }
-        guard samples.last != point else { return }
-        let pressure = pressure.isFinite ? min(1, max(0, pressure)) : 1
+        guard samples.last != point, !isPencilWiggle(point) else { return }
+        var pressure = pressure.isFinite ? min(1, max(0, pressure)) : 1
         if gpu != nil { try appendContinuous(point, pressure: pressure); return }
+        // Without the GPU, dabs can't be taken back once they're down, so the Pen keeps its width to its ends: only the
+        // GPU stroke tapers them (see `advancePen`).
+        if settings.kind == .pen { pressure = penWidth(point, pressure: pressure) }
         var changed = removeTail()
         samples.append(point)
         pressures.append(pressure)
@@ -366,16 +410,23 @@ final class BrushStroke {
 
     /// Takes in a sample: the curve pieces it settles, and the provisional straight tail to it.
     private func advanceContinuous(_ point: CGPoint, pressure: CGFloat) -> (settled: [BrushSegment], tail: [BrushSegment]) {
+        if settings.kind == .pen { return advancePen(point, width: penWidth(point, pressure: pressure)) }
         samples.append(point)
         pressures.append(pressure)
         if samples.count > 4 { samples.removeFirst(); pressures.removeFirst() }
         let n = samples.count
         var settled: [BrushSegment] = []
-        if n == 1 { settled = [segment(point, point, pressure, pressure)] }
-        else if n >= 3 {
+        if n == 1 {
+            let dot = segment(point, point, pressure, pressure)
+            // The Pencil's touch-down stays provisional: laid under a line that goes on from it, it would add to the
+            // line's own graphite into a dark blot at the start, so it's laid only if the stroke is a click.
+            if settings.kind == .pencil { pencilTouchDown = dot; return ([], [dot]) }
+            settled = [dot]
+        } else if n >= 3 {
             settled = continuousCurve(from: samples[n - 3], to: samples[n - 2],
                 before: samples[max(0, n - 4)], after: point, pressures: (pressures[n - 3], pressures[n - 2]))
         }
+        if n >= 2 { pencilTouchDown = nil }
         let tail = n >= 2 ? [segment(samples[n - 2], point, pressures[n - 2], pressure)] : []
         return (settled, tail)
     }
@@ -392,7 +443,7 @@ final class BrushStroke {
         for input in inputs {
             let point = input.point
             guard point.x.isFinite, point.y.isFinite, abs(point.x) <= 10_000_000, abs(point.y) <= 10_000_000,
-                  samples.last != point else { continue }
+                  samples.last != point, !isPencilWiggle(point) else { continue }
             let pressure = input.pressure.isFinite ? min(1, max(0, input.pressure)) : 1
             let advanced = advanceContinuous(point, pressure: pressure)
             pending += advanced.settled
@@ -413,6 +464,12 @@ final class BrushStroke {
     }
 
     private func flushContinuous() throws {
+        if tapersPen { try flushPen(); return }
+        if let dot = pencilTouchDown {
+            pencilTouchDown = nil
+            try renderContinuous(settled: [dot], tail: [])
+            return
+        }
         let n = samples.count
         guard n >= 2 else { return }
         let settled = continuousCurve(from: samples[n - 2], to: samples[n - 1],
@@ -435,6 +492,16 @@ final class BrushStroke {
     private func continuousCurve(from start: CGPoint, to end: CGPoint, before: CGPoint, after: CGPoint,
                                  pressures: (CGFloat, CGFloat)) -> [BrushSegment] {
         func pressure(_ u: CGFloat) -> CGFloat { pressures.0 + (pressures.1 - pressures.0) * u }
+        var result: [BrushSegment] = []
+        curvePieces(from: start, to: end, before: before, after: after) { a, b, lo, hi in
+            result.append(segment(a, b, pressure(lo), pressure(hi)))
+        }
+        return result
+    }
+
+    /// The chords of the curve from `start` to `end`, each with where it begins and ends along the piece, 0 to 1.
+    private func curvePieces(from start: CGPoint, to end: CGPoint, before: CGPoint, after: CGPoint,
+                             _ emit: (CGPoint, CGPoint, CGFloat, CGFloat) -> Void) {
         func knot(_ t: CGFloat, _ a: CGPoint, _ b: CGPoint) -> CGFloat { t + max(0.0001, sqrt(hypot(b.x - a.x, b.y - a.y))) }
         func mix(_ a: CGPoint, _ b: CGPoint, _ ta: CGFloat, _ tb: CGFloat, _ t: CGFloat) -> CGPoint {
             let wa = (tb - t) / (tb - ta), wb = (t - ta) / (tb - ta)
@@ -447,7 +514,6 @@ final class BrushStroke {
             let a = mix(before, start, t0, t1, t), b = mix(start, end, t1, t2, t), c = mix(end, after, t2, t3, t)
             return mix(mix(a, b, t0, t2, t), mix(b, c, t1, t3, t), t1, t2, t)
         }
-        var result: [BrushSegment] = []
         func subdivide(_ a: CGPoint, _ b: CGPoint, _ lo: CGFloat, _ hi: CGFloat, _ depth: Int) {
             let dx = b.x - a.x, dy = b.y - a.y, lengthSquared = dx * dx + dy * dy
             func error(_ p: CGPoint) -> CGFloat {
@@ -456,12 +522,110 @@ final class BrushStroke {
             }
             let mid = (lo + hi) / 2, m = point(mid)
             let deviation = max(error(m), error(point((lo + mid) / 2)), error(point((mid + hi) / 2)))
-            if deviation <= 0.2 || depth >= 10 { result.append(segment(a, b, pressure(lo), pressure(hi))); return }
+            if deviation <= 0.2 || depth >= 10 { emit(a, b, lo, hi); return }
             subdivide(a, m, lo, mid, depth + 1)
             subdivide(m, b, mid, hi, depth + 1)
         }
         subdivide(start, end, 0, 1, 0)
+    }
+
+    // MARK: The Pen
+
+    /// A mouse gives the Pen no pressure, so it shapes the line itself: thinner the faster it moves, and tapered at
+    /// both ends. A pen's own pressure does all that by hand.
+    private var tapersPen: Bool { settings.kind == .pen && !settings.fromPen && gpu != nil }
+    /// How long the tapers run, in document pixels: the end's, and the start's, which is shorter, as a pen touches
+    /// down more firmly than it lifts away.
+    private var penEndTaper: CGFloat { min(160, max(14, settings.diameter * 6)) }
+    private var penStartTaper: CGFloat { penEndTaper * 0.4 }
+
+    /// The Pen's width at a new sample, as a share of its size: a pen's pressure, or with a mouse, thinner as it moves
+    /// faster, the way ink thins on a quick stroke, eased so the width never jumps. Also moves `penTravel` on.
+    private func penWidth(_ point: CGPoint, pressure: CGFloat) -> CGFloat {
+        let step = penLast.map { hypot(point.x - $0.x, point.y - $0.y) } ?? 0
+        let first = penLast == nil
+        penLast = point
+        penTravel += step
+        if settings.fromPen { return 0.12 + 0.88 * pow(pressure, 1.3) }
+        func smoothstep(_ a: CGFloat, _ b: CGFloat, _ x: CGFloat) -> CGFloat {
+            let t = min(1, max(0, (x - a) / (b - a)))
+            return t * t * (3 - 2 * t)
+        }
+        let target = 1 - 0.45 * smoothstep(0.6, 5, step / max(settings.diameter, 2))
+        penEase += (target - penEase) * (first ? 1 : 0.3)
+        return penEase
+    }
+
+    /// How much of its width the Pen has at `arc` along the stroke: narrowing into its start and, once the stroke's
+    /// length is known (`total`), into its end. A short stroke has short tapers, and a click none.
+    private func penTaper(at arc: CGFloat, total: CGFloat?) -> CGFloat {
+        func smoothstep(_ x: CGFloat) -> CGFloat { let t = min(1, max(0, x)); return t * t * (3 - 2 * t) }
+        let start = min(penStartTaper, (total ?? penTravel) * 0.3)
+        var scale: CGFloat = 1
+        if start > 0 { scale *= 0.25 + 0.75 * smoothstep(arc / start) }
+        if let total {
+            let end = min(penEndTaper, total * 0.45)
+            if end > 0 { scale *= 0.06 + 0.94 * pow(smoothstep((total - arc) / end), 0.8) }
+        }
+        return scale
+    }
+
+    private func penSegment(_ piece: PenPiece, total: CGFloat?) -> BrushSegment {
+        var start = piece.width.0, end = piece.width.1
+        if tapersPen { start *= penTaper(at: piece.arc.0, total: total); end *= penTaper(at: piece.arc.1, total: total) }
+        let radius = settings.tipDiameter / 2
+        return BrushSegment(line: SIMD4(Float(piece.a.x), Float(piece.a.y), Float(piece.b.x), Float(piece.b.y)),
+                            dynamics: SIMD4(Float(radius * settings.dynamics(start).scale),
+                                            Float(radius * settings.dynamics(end).scale), 1, 1))
+    }
+
+    /// The pieces of the Pen's curve from `samples[from]` to `samples[to]`, with their widths and places along the stroke.
+    private func penCurve(from: Int, to: Int, before: Int, after: Int) -> [PenPiece] {
+        var result: [PenPiece] = []
+        let widths = (pressures[from], pressures[to]), places = (arcs[from], arcs[to])
+        curvePieces(from: samples[from], to: samples[to], before: samples[before], after: samples[after]) { a, b, lo, hi in
+            func mix(_ pair: (CGFloat, CGFloat), _ u: CGFloat) -> CGFloat { pair.0 + (pair.1 - pair.0) * u }
+            result.append(PenPiece(a: a, b: b, width: (mix(widths, lo), mix(widths, hi)), arc: (mix(places, lo), mix(places, hi))))
+        }
         return result
+    }
+
+    /// The Pen's `advanceContinuous`. With a pen, its pressure shapes the line and every piece settles as it's laid. With a
+    /// mouse, the last stretch, and the start of a short stroke, stay provisional, drawn each time as the tail is,
+    /// tapering to the pointer, until they're far enough behind to keep their width.
+    private func advancePen(_ point: CGPoint, width: CGFloat) -> (settled: [BrushSegment], tail: [BrushSegment]) {
+        samples.append(point)
+        pressures.append(width)
+        arcs.append(penTravel)
+        if samples.count > 4 { samples.removeFirst(); pressures.removeFirst(); arcs.removeFirst() }
+        let n = samples.count
+        var fresh: [PenPiece] = []
+        if n == 1 { fresh = [PenPiece(a: point, b: point, width: (width, width), arc: (penTravel, penTravel))] }
+        else if n >= 3 { fresh = penCurve(from: n - 3, to: n - 2, before: max(0, n - 4), after: n - 1) }
+        let newest = n >= 2 ? [PenPiece(a: samples[n - 2], b: point, width: (pressures[n - 2], width), arc: (arcs[n - 2], penTravel))] : []
+        guard tapersPen else { return (fresh.map { penSegment($0, total: nil) }, newest.map { penSegment($0, total: nil) }) }
+        penPending += fresh
+        var settled: [BrushSegment] = []
+        if penTravel >= penStartTaper + penEndTaper {
+            while let piece = penPending.first, piece.arc.1 < penTravel - penEndTaper {
+                settled.append(penSegment(piece, total: nil))
+                penPending.removeFirst()
+            }
+        }
+        // The provisional end is drawn tapering to the pointer, as the stroke would end if let go here, so letting go
+        // changes nothing: the taper never snaps on at the end.
+        return (settled, (penPending + newest).map { penSegment($0, total: penTravel) })
+    }
+
+    /// The end of a Pen stroke with a mouse: the last piece of its curve, and everything still provisional, settled with
+    /// the stroke's tapers now that its length is known.
+    private func flushPen() throws {
+        let n = samples.count
+        if n >= 2 { penPending += penCurve(from: n - 2, to: n - 1, before: max(0, n - 3), after: n - 1) }
+        let settled = penPending.map { penSegment($0, total: penTravel) }
+        penPending = []
+        try renderContinuous(settled: settled, tail: [])
+        if let last = samples.last { samples = [last]; pressures = [pressures[n - 1]]; arcs = [arcs[n - 1]] }
     }
 
     private func continuousKeys(_ segments: [BrushSegment]) -> Set<Int> {
@@ -596,7 +760,8 @@ final class BrushStroke {
                 let dirty = (dirtyTiles[key] ?? local).integral.intersection(local)
                 dirtyTiles[key] = nil
                 guard !dirty.isNull, !dirty.isEmpty else { continue }
-                guard let mask = coverage.makeImage() else { throw ExportError.render }
+                guard let mask = settings.kind == .pencil ? try grained(coverage, key: key, tile: tile.rect) : coverage.makeImage()
+                else { throw ExportError.render }
                 tile.context.saveGState()
                 tile.context.clip(to: dirty)
                 tile.context.clear(dirty)
@@ -686,6 +851,41 @@ final class BrushStroke {
                               width: pixels.width / scaleX, height: pixels.height / scaleY))
     }
 
+    // MARK: The Pencil
+
+    /// Where the Pencil touched down, until the stroke moves on from it (see `advanceContinuous`).
+    private var pencilTouchDown: BrushSegment?
+
+    /// A move too small for the Pencil to follow: graphite goes down for every bit of travel, so the little wiggles of
+    /// a hand pressing down or about to let go, back and forth in one place, would lay pass after pass there, a dark
+    /// blot at the stroke's ends. A fraction of the tip, and never less than a pixel.
+    private func isPencilWiggle(_ point: CGPoint) -> Bool {
+        guard settings.kind == .pencil, let last = samples.last else { return false }
+        return hypot(point.x - last.x, point.y - last.y) < max(1, settings.diameter * 0.06)
+    }
+
+    /// How much graphite one pass of the Pencil lays at a mouse's press, as optical density: about half its darkest.
+    /// The GPU's (`MetalBrushCoverage`) is the same.
+    static let pencilDeposit: CGFloat = 1.25
+    /// The paper's grain under each tile, made once, as the Pencil first reaches it.
+    private var tooth: [Int: [UInt8]] = [:]
+
+    /// The graphite a tile holds, shown through the paper's grain: light strokes catch only its peaks, and going over
+    /// them again fills it in.
+    private func grained(_ coverage: CGContext, key: Int, tile: CGRect) throws -> CGImage? {
+        let width = Int(tile.width), height = Int(tile.height)
+        if tooth[key] == nil {
+            var grain = [UInt8](repeating: 0, count: width * height)
+            pencil_tooth(&grain, Int32(width), Int32(height), Int32(tile.minX), Int32(tile.minY))
+            tooth[key] = grain
+        }
+        let shown = try BrushRaster.context(width: width, height: height, mask: true)
+        guard let source = coverage.data, let target = shown.data, let grain = tooth[key] else { throw ExportError.render }
+        pencil_through_tooth(source.assumingMemoryBound(to: UInt8.self), coverage.bytesPerRow, grain,
+                             target.assumingMemoryBound(to: UInt8.self), shown.bytesPerRow, Int32(width), Int32(height))
+        return shown.makeImage()
+    }
+
     private static let eraseColor = CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1)
     private static let healingWash = CGColor(srgbRed: 0.12, green: 0.12, blue: 0.12, alpha: 1)
 
@@ -742,8 +942,13 @@ final class BrushStroke {
                 context.concatenate(inverse)
                 context.clip(to: canvas)
                 context.setShouldAntialias(settings.antialiased)
-                context.setBlendMode(settings.hardness >= 1 ? .lighten : .screen)
-                if settings.hardness >= 1, dynamics.strength < 1 {
+                context.setBlendMode(settings.hardness >= 1 && settings.kind != .pencil ? .lighten : .screen)
+                if settings.kind == .pencil {
+                    // Graphite builds up: each dab lays a little, so one pass lays as much as the GPU's does.
+                    let alpha = 1 - exp(-Self.pencilDeposit * dynamics.strength * settings.dabSpacing / max(1, 2 * radius))
+                    context.setFillColor(gray: 1, alpha: alpha)
+                    context.fillEllipse(in: circle)
+                } else if settings.hardness >= 1, dynamics.strength < 1 {
                     // Lighten with a gray as strong as the press: the stroke builds to the firmest press, never past it.
                     context.setFillColor(gray: dynamics.strength, alpha: 1)
                     context.fillEllipse(in: circle)
@@ -847,12 +1052,27 @@ final class BrushStroke {
         }
     }
 
+    /// Puts `image`'s pixels (the canvas's size, top row first, in document coordinates) in place of the layer's over
+    /// `region`, transparent ones included, within the selection: what a Smudge or Liquify stroke did, all at once.
+    func replace(with image: CGImage, in region: CGRect) throws {
+        let size = CGSize(width: image.width, height: image.height)
+        try paintCanvas(region: region) { context in
+            context.setBlendMode(.copy)
+            context.interpolationQuality = .none
+            context.translateBy(x: 0, y: size.height)
+            context.scaleBy(x: 1, y: -1)
+            context.draw(image, in: CGRect(origin: .zero, size: size))
+        }
+    }
+
     /// Runs `draw` in document coordinates over every tile the canvas and selection
-    /// cover (only the layer's existing pixels with `withinSource`), clipped to both,
+    /// cover (only the layer's existing pixels with `withinSource`, and only `region` when given), clipped to them,
     /// starting from each tile's original content.
-    private func paintCanvas(withinSource: Bool = false, _ draw: @escaping (CGContext) throws -> Void) throws {
-        canvasPaint = (draw, withinSource)
-        var area = canvas
+    private func paintCanvas(withinSource: Bool = false, region: CGRect? = nil, _ draw: @escaping (CGContext) throws -> Void) throws {
+        let limit = region.map { $0.intersection(canvas) } ?? canvas
+        guard !limit.isNull else { return }
+        canvasPaint = (draw, withinSource, limit)
+        var area = limit
         if let selectionClip { area = area.intersection(selectionClip.rect) }
         guard !area.isNull, !area.isEmpty else { return }
         let inverse = pixelToDocument.inverted()
@@ -872,7 +1092,7 @@ final class BrushStroke {
                 context.saveGState()
                 context.translateBy(x: -tile.rect.minX, y: -tile.rect.minY)
                 context.concatenate(inverse)
-                context.clip(to: canvas)
+                context.clip(to: limit)
                 selectionClip?.apply(to: context)
                 try draw(context)
                 context.restoreGState()
@@ -880,7 +1100,7 @@ final class BrushStroke {
                 tiles[key]?.image = image
             }
         }
-        dirtyDocumentRect = canvas
+        dirtyDocumentRect = limit
     }
 
     // MARK: Moving selected pixels
@@ -1071,12 +1291,38 @@ final class BrushStroke {
         if !isMask, let asset = layer.asset, deepClone != nil, let deep = try deepPainted(asset, crop: crop) {
             return (try DeepLayer.asset(deep, name: layer.name), transform(for: crop), crop)
         }
+        // Painted over a region at once (a Smudge or Liquify result): drawn again over the 16-bit pixels.
+        if !isMask, let asset = layer.asset, asset.deep != nil, let paint = canvasPaintAgain(over: crop),
+           let deep = try DeepLayer.flattened(asset) {
+            let wide = try DeepLayer.context(width: Int(crop.width), height: Int(crop.height), hdr: DeepLayer.isHDR(deep))
+            BrushRaster.draw(deep, in: sourceRect.offsetBy(dx: -crop.minX, dy: -crop.minY), mask: false, context: wide)
+            wide.saveGState()
+            try paint(wide)
+            wide.restoreGState()
+            if let painted = wide.makeImage() { return (try DeepLayer.asset(painted, name: layer.name), transform(for: crop), crop) }
+        }
         let image = try raster.makeImage()
         // A 16-bit layer stays one: its 16-bit pixels are still this raster's base, with the strokes over them.
         let source = isMask ? nil : layer.asset
         let deep = source?.deep.flatMap { raster.base === (source?.raster?.base ?? source?.image) ? $0 : nil }
         return (ImportedImage(image: image, thumbnail: try raster.thumbnail(), name: layer.name, raster: raster, deep: deep),
                 transform(for: crop), crop)
+    }
+
+    /// What `paintCanvas` drew into each tile, drawn again into a context holding `bounds` of the stroke's grid at once:
+    /// for a 16-bit layer, at 16 bits. Nil when nothing was painted that way.
+    private func canvasPaintAgain(over bounds: CGRect) -> ((CGContext) throws -> Void)? {
+        guard let canvasPaint else { return nil }
+        let inverse = pixelToDocument.inverted(), region = canvasPaint.region, selectionClip = selectionClip
+        let within = canvasPaint.withinSource ? sourceRect.offsetBy(dx: -bounds.minX, dy: -bounds.minY) : nil
+        return { context in
+            if let within { context.clip(to: within) }
+            context.translateBy(x: -bounds.minX, y: -bounds.minY)
+            context.concatenate(inverse)
+            context.clip(to: region)
+            selectionClip?.apply(to: context)
+            try canvasPaint.draw(context)
+        }
     }
 
     /// A clone stroke (Blur, Smudge, Liquify) on a 16-bit layer, at 16 bits: the layer's 16-bit pixels with `deepClone`
@@ -1107,20 +1353,7 @@ final class BrushStroke {
 
     func commitInput() -> BrushCommit.Input {
         let bounds = committedBounds
-        var deepPaint: ((CGContext) throws -> Void)?
-        if let canvasPaint, !isMask {
-            // As `paintCanvas` draws it into each tile, into the whole committed area at once.
-            let inverse = pixelToDocument.inverted(), canvas = canvas, selectionClip = selectionClip
-            let within = canvasPaint.withinSource ? sourceRect.offsetBy(dx: -bounds.minX, dy: -bounds.minY) : nil
-            deepPaint = { context in
-                if let within { context.clip(to: within) }
-                context.translateBy(x: -bounds.minX, y: -bounds.minY)
-                context.concatenate(inverse)
-                context.clip(to: canvas)
-                selectionClip?.apply(to: context)
-                try canvasPaint.draw(context)
-            }
-        }
+        let deepPaint = isMask ? nil : canvasPaintAgain(over: bounds)
         return BrushCommit.Input(width: Int(bounds.width), height: Int(bounds.height), source: source,
             patches: patches.map { BrushPatch(rect: $0.rect.offsetBy(dx: -bounds.minX, dy: -bounds.minY), image: $0.image) },
             mask: isMask, name: layer.name, sourceRect: sourceRect.offsetBy(dx: -bounds.minX, dy: -bounds.minY), fill: maskBackground,

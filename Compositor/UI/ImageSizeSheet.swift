@@ -65,6 +65,13 @@ struct ImageSizeSheet: View {
         (unit != .inches && unit != .centimeters) || (resolution.isFinite && resolution > 0)
     }
 
+    /// Up or Down in a side's field, kept within what dragging its label reaches.
+    private func stepDimension(isWidth: Bool, to value: Double) {
+        guard canScrubDimensions else { return }
+        let range = scrubRange(isWidth: isWidth)
+        dimension(isWidth: isWidth).wrappedValue = min(range.upperBound, max(range.lowerBound, value))
+    }
+
     private func scrubRange(isWidth: Bool) -> ClosedRange<Double> {
         guard canScrubDimensions else { return 0...0 }
         let pixels = isWidth ? width : height
@@ -106,10 +113,10 @@ struct ImageSizeSheet: View {
         }
     }
 
-    var body: some View { sheet.roundedControls() }
+    var body: some View { sheet.roundedControls().panelSurface().toggleStyle(.checkbox) }
     @ViewBuilder private var sheet: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text("图像大小").font(.title2.bold())
+            Text("图像大小").font(.title2.bold()).modifier(PanelTitleColor())
             Text("当前：\(document.width) × \(document.height) 像素").foregroundStyle(.secondary)
             Picker("单位", selection: $unit) {
                 ForEach(CanvasUnit.allCases.filter { resample || ($0 != .pixels && $0 != .percent) }, id: \.self) { Text($0.rawValue) }
@@ -120,6 +127,7 @@ struct ImageSizeSheet: View {
                                 value: dimension(isWidth: true), range: scrubRange(isWidth: true), step: 1)
                     .disabled(!canScrubDimensions)
                 TextField("宽度", value: dimension(isWidth: true), format: .number.precision(.fractionLength(0...3)))
+                    .arrowSteps(value: { dimension(isWidth: true).wrappedValue }, change: { stepDimension(isWidth: true, to: $0) })
             }
             HStack {
                 Text("高度").frame(width: 75, alignment: .leading)
@@ -127,11 +135,13 @@ struct ImageSizeSheet: View {
                                 value: dimension(isWidth: false), range: scrubRange(isWidth: false), step: 1)
                     .disabled(!canScrubDimensions)
                 TextField("高度", value: dimension(isWidth: false), format: .number.precision(.fractionLength(0...3)))
+                    .arrowSteps(value: { dimension(isWidth: false).wrappedValue }, change: { stepDimension(isWidth: false, to: $0) })
             }
             Toggle("锁定长宽比", isOn: $locked).disabled(!resample)
             HStack {
                 Text("分辨率").scrubbable(sensitivity: 1, value: $resolution, range: 1...9600, step: 1)
                 TextField("分辨率", value: $resolution, format: .number.precision(.fractionLength(0...3)))
+                    .arrowSteps(value: { resolution }, change: { resolution = min(9600, max(1, $0)) })
                     .onChange(of: resolution) { _, new in
                         guard new.isFinite, new > 0 else { return }
                         if resample, unit == .inches || unit == .centimeters {
@@ -169,7 +179,8 @@ struct ImageSizeSheet: View {
                     guard valid else { return }
                     finish(ImageSizeOptions(width: Int(width.rounded()), height: Int(height.rounded()),
                         resolution: resolution, sampling: sampling))
-                }.configuredNativeShortcut(.return).disabled(!valid)
+                }.configuredNativeShortcut(.return)
+                    .disabled(!valid)
             }
         }.textFieldStyle(.roundedBorder).padding(24).frame(width: 430)
     }

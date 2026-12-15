@@ -8,9 +8,7 @@ struct EditorCanvas: NSViewRepresentable {
         view.consumeFocusRequest(session.canvasFocusRequest)
         _ = session.showsTransformControls // observed here so ⌘H redraws the transform box at once
         _ = session.hiddenSelectionEdges // and the selection's outline
-        _ = session.showsGrid
-        _ = session.layoutGrid
-        _ = session.gridAppearance
+        _ = session.visibleGrid
         _ = session.showsGuides
         _ = session.extrasHideGuides
         _ = session.guideDrag
@@ -117,6 +115,19 @@ final class CanvasView: NSView {
             || session.filterEdit?.samplesDefringe == true
             || session.filterEdit?.drawingCameraRawGeometryGuide == true
     }
+    /// Whether a click on the canvas places something of the open filter's (Volumetric Light's light, RGB Split's
+    /// center, Progressive Blur's line) rather than using the tool: the tool's cursor and brush
+    /// outline give way to a crosshair.
+    private var placingOnCanvas: Bool {
+        guard let edit = session.filterEdit else { return false }
+        switch edit.kind {
+        case .volumetricLight: return session.colorPicker == nil
+        case .rgbSplit: return edit.settings.rgbSplitRadial
+        case .progressiveBlur: return true
+        default: return false
+        }
+    }
+    private var displayedPlacing = false
     /// View point where a targeted-adjustment drag began.
     private var hueTargetStart: CGPoint?
     private var samplingColor = false
@@ -711,6 +722,14 @@ final class CanvasView: NSView {
             // Color Range's panel appears, and takes the focus, a moment after it opens.
             if session.colorRange != nil { keepColorRangeCursor(); keepColorRangeCursor(after: 0.15) }
         }
+        if displayedPlacing != placingOnCanvas {
+            displayedPlacing = placingOnCanvas
+            window?.invalidateCursorRects(for: self)
+            if session.document != nil, let window, !spaceHeld, !picking,
+               bounds.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil)) {
+                if placingOnCanvas { NSCursor.crosshair.set() } else { restoreToolCursor() }
+            }
+        }
         if displayedCropRect != transformOverlay.cropViewRect {
             displayedCropRect = transformOverlay.cropViewRect
             window?.invalidateCursorRects(for: self)
@@ -775,6 +794,7 @@ final class CanvasView: NSView {
     }
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        updateCanvasAppearance()
         syncGeometry()
         if let modifierMonitor { NSEvent.removeMonitor(modifierMonitor); self.modifierMonitor = nil }
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor); self.keyMonitor = nil }
@@ -954,8 +974,25 @@ final class CanvasView: NSView {
         }
     }
 
+    private var surroundGray: CGFloat = 0.105
+    private var canvasShadowOpacity: CGFloat = 0.35
+    private var checkerboardTones = CompositorAppearance.darkCheckerboard
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateCanvasAppearance()
+        needsDisplay = true
+    }
+
+    private func updateCanvasAppearance() {
+        let light = CompositorAppearance.isLight(effectiveAppearance)
+        surroundGray = light ? CompositorAppearance.lightSurroundWhite : 0.105
+        canvasShadowOpacity = light ? 0.175 : 0.35
+        checkerboardTones = light ? CompositorAppearance.lightCheckerboard : CompositorAppearance.darkCheckerboard
+    }
+
     /// The gray around the canvas, black in Canvas Only (F).
-    private var surround: CGFloat { session.canvasOnly ? 0 : 0.105 }
+    private var surround: CGFloat { session.canvasOnly ? 0 : surroundGray }
 
     override func draw(_ dirtyRect: NSRect) {
         // The grid and a text frame being dragged follow the pixels under them.
@@ -973,13 +1010,13 @@ final class CanvasView: NSView {
         guard rect.intersects(bounds), rect.intersects(dirtyRect) else { return }
         context.saveGState()
         context.setShadow(offset: CGSize(width: 0, height: 3), blur: 14,
-                          color: NSColor.black.withAlphaComponent(0.35).cgColor)
+                          color: NSColor.black.withAlphaComponent(canvasShadowOpacity).cgColor)
         context.setFillColor(NSColor(white: 0.26, alpha: 1).cgColor)
         context.fill(rect)
         context.restoreGState()
         context.saveGState()
         context.clip(to: rect.intersection(dirtyRect))
-        context.setFillColor(NSColor(white: 0.30, alpha: 1).cgColor)
+        context.setFillColor(NSColor(white: checkerboardTones.base, alpha: 1).cgColor)
         context.fill(rect)
         // Work scales with the visible viewport, not document dimensions.
         let tile: CGFloat = 10
@@ -989,7 +1026,7 @@ final class CanvasView: NSView {
             let maxX = Int(ceil((visible.maxX - rect.minX) / tile))
             let minY = Int(floor((visible.minY - rect.minY) / tile))
             let maxY = Int(ceil((visible.maxY - rect.minY) / tile))
-            context.setFillColor(NSColor(white: 0.35, alpha: 1).cgColor)
+            context.setFillColor(NSColor(white: checkerboardTones.alternate, alpha: 1).cgColor)
             for row in minY..<maxY {
                 for column in minX..<maxX where (row + column).isMultiple(of: 2) {
                     context.fill(CGRect(x: rect.minX + CGFloat(column) * tile,
@@ -1165,9 +1202,11 @@ final class CanvasView: NSView {
                     limit: session.transformEdit != nil ? min(2048, steady) : steady)
             }()
             // A stroke or drop shadow is drawn around the layer's pixels, on a canvas grown to hold it.
+            // While a color adjustment or filter previews, the effects are made from what it shows.
+            let colorPreview = stroke == nil ? session.colorPreviewLayer(for: displayedLayer, transform: transform) : nil
             if stroke == nil, displayedAsset != nil,
-               let effects = session.effectsPreviews.preview(for: displayedLayer, mask: mask, transform: transform,
-                    maskPlacement: session.displayedMaskPlacement(for: layer), completion: { [weak self] in
+               let effects = session.effectsPreviews.preview(for: colorPreview ?? displayedLayer, mask: mask, transform: transform,
+                    maskPlacement: session.displayedMaskPlacement(for: layer), followsPreview: colorPreview != nil, completion: { [weak self] in
                         self?.needsDisplay = true
                     }) {
                 // A seeded preview carries the place it belongs; everything else is the layer's box plus its margin.
@@ -1576,6 +1615,7 @@ final class CanvasView: NSView {
     /// Puts the current tool's cursor back after picking, the way the cursor rects would on entering the canvas.
     private func restoreToolCursor() {
         if session.hueTargeting { NSCursor.resizeLeftRight.set() }
+        else if placingOnCanvas, !spaceHeld { NSCursor.crosshair.set() }
         else if session.tool.isSelectionTool, !spaceHeld { lassoCursor.set() }
         else if session.tool == .cloneStamp, session.cloneSource != nil, !optionHeld, !spaceHeld { Self.hiddenCursor.set() }
         else { toolCursor.set() }
@@ -1605,6 +1645,7 @@ final class CanvasView: NSView {
             return
         }
         if session.hueTargeting { addCursorRect(bounds, cursor: .resizeLeftRight); return }
+        if placingOnCanvas, !spaceHeld { addCursorRect(bounds, cursor: .crosshair); return }
         if session.tool.isSelectionTool, !spaceHeld { addCursorRect(bounds, cursor: lassoCursor); return }
         // Clone Stamp with a source: the brush circle, its preview and the source crosshair stand in
         // for the cursor. Holding Option to pick a new source brings the crosshair back.
@@ -1639,7 +1680,7 @@ final class CanvasView: NSView {
         hoverTrackingArea = area
     }
     private func updateBrushCursor() {
-        let shows = session.tool.isBrushTool && !spaceHeld && !picking && middlePanPoint == nil && middleZoom == nil
+        let shows = session.tool.isBrushTool && !spaceHeld && !picking && !placingOnCanvas && middlePanPoint == nil && middleZoom == nil
         let diameter = session.brushStroke?.settings.diameter ?? session.brushSettings.diameter
         // Clone Stamp also marks where it is copying from and, between strokes, previews inside
         // the circle what a click would stamp there.
@@ -1786,6 +1827,7 @@ final class CanvasView: NSView {
         guard session.document != nil else { return }
         if spaceHeld, dragCursor == nil { NSCursor.openHand.set() }
         else if picking { pickCursor.set() }
+        else if placingOnCanvas { NSCursor.crosshair.set() }
         else if session.tool.isSelectionTool, !spaceHeld { lassoCursor.set() }
         // Cursor-update events carry no modifier flags (AppKit sends one after every key change), so read
         // the keys as they are now; the event's flags would undo Option's duplicate cursor straight away.
@@ -1794,6 +1836,7 @@ final class CanvasView: NSView {
     }
     private func updateTransformCursor(at point: CGPoint, flags: NSEvent.ModifierFlags = NSEvent.modifierFlags) {
         guard session.document != nil else { return }
+        if placingOnCanvas, !spaceHeld { NSCursor.crosshair.set(); return }
         transformCursor(at: point, flags: flags).set()
     }
 
@@ -2144,25 +2187,8 @@ final class CanvasView: NSView {
         brushPointer = point
         updateBrushCursor()
         if session.brushStroke != nil || session.warpStroke != nil, !session.isProjectBusy, let document = session.document {
-            var pixel = session.viewport.documentPoint(from: point, documentSize: document.size)
-            // Shift keeps the stroke straight, horizontal or vertical, from wherever it was pressed; letting go carries
-            // on freehand. The axis is settled by the first few pixels of movement, so it doesn't flip mid-line.
-            if event.modifierFlags.contains(.shift) {
-                let anchor = brushAxisAnchor ?? brushLastPixel ?? pixel
-                if brushAxisAnchor == nil { brushAxisAnchor = anchor; brushAxisHorizontal = nil }
-                if brushAxisHorizontal == nil, hypot(pixel.x - anchor.x, pixel.y - anchor.y) >= 3 {
-                    brushAxisHorizontal = abs(pixel.x - anchor.x) >= abs(pixel.y - anchor.y)
-                }
-                if let horizontal = brushAxisHorizontal {
-                    pixel = horizontal ? CGPoint(x: pixel.x, y: anchor.y) : CGPoint(x: anchor.x, y: pixel.y)
-                } else {
-                    pixel = anchor
-                }
-            } else {
-                brushAxisAnchor = nil
-                brushAxisHorizontal = nil
-            }
-            brushLastPixel = pixel
+            let pixel = brushPixel(session.viewport.documentPoint(from: point, documentSize: document.size),
+                                   shift: event.modifierFlags.contains(.shift))
             session.continueBrush(at: pixel, pressure: Self.penPressure(event))
             synchronizeDisplay()
             return
@@ -2281,6 +2307,34 @@ final class CanvasView: NSView {
         if session.tool.isBrushTool { updateBrushCursor() }
         window?.invalidateCursorRects(for: self)
     }
+    /// Where the brush goes for a pointer at `pixel`. Shift keeps the stroke straight, horizontal or vertical, from
+    /// wherever it was pressed; letting go carries on freehand. The axis is settled by the first few pixels of
+    /// movement, so it doesn't flip mid-line.
+    private func brushPixel(_ pixel: CGPoint, shift: Bool) -> CGPoint {
+        var pixel = pixel
+        if shift {
+            let anchor = brushAxisAnchor ?? brushLastPixel ?? pixel
+            if brushAxisAnchor == nil { brushAxisAnchor = anchor; brushAxisHorizontal = nil }
+            if brushAxisHorizontal == nil { brushAxisHorizontal = Self.brushAxis(from: anchor, to: pixel) }
+            pixel = Self.brushAxisLocked(pixel, anchor: anchor, horizontal: brushAxisHorizontal)
+        } else {
+            brushAxisAnchor = nil
+            brushAxisHorizontal = nil
+        }
+        brushLastPixel = pixel
+        return pixel
+    }
+    /// Which way a Shift stroke from `anchor` runs once the pointer at `pixel` has gone far enough to tell: across
+    /// (true) or down (false), or nil while it's within 3 pixels.
+    static func brushAxis(from anchor: CGPoint, to pixel: CGPoint) -> Bool? {
+        guard hypot(pixel.x - anchor.x, pixel.y - anchor.y) >= 3 else { return nil }
+        return abs(pixel.x - anchor.x) >= abs(pixel.y - anchor.y)
+    }
+    /// `pixel` kept on the Shift line through `anchor`: on its row or column, or the anchor itself while the axis is unsettled.
+    static func brushAxisLocked(_ pixel: CGPoint, anchor: CGPoint, horizontal: Bool?) -> CGPoint {
+        guard let horizontal else { return anchor }
+        return horizontal ? CGPoint(x: pixel.x, y: anchor.y) : CGPoint(x: anchor.x, y: pixel.y)
+    }
     override func mouseUp(with event: NSEvent) {
         if rgbSplitDrag || volumetricDrag {
             rgbSplitDrag = false
@@ -2324,8 +2378,11 @@ final class CanvasView: NSView {
             return
         }
         if session.brushStroke != nil || session.warpStroke != nil, !session.isProjectBusy {
+            // The last point is kept on the Shift line too, or letting go would draw a stray segment out to the pointer.
             if let document = session.document {
-                session.continueBrush(at: session.viewport.documentPoint(from: convert(event.locationInWindow, from: nil), documentSize: document.size))
+                session.continueBrush(at: brushPixel(session.viewport.documentPoint(from: convert(event.locationInWindow, from: nil),
+                                                                                    documentSize: document.size),
+                                                     shift: event.modifierFlags.contains(.shift)))
             }
             session.finishBrushImmediately()
             synchronizeDisplay()
@@ -3046,14 +3103,16 @@ extension CanvasView {
         var frame = gray(surround).cropped(to: full)
         guard rect.intersects(full) else { return frame }
         // The document's shadow, then its checkerboard: 10-point squares from its top-left corner.
-        let shadow = CIImage(color: CIColor(red: 0, green: 0, blue: 0, alpha: 0.35)).cropped(to: rect)
+        let shadow = gray(0, alpha: canvasShadowOpacity).cropped(to: rect)
             .transformed(by: CGAffineTransform(translationX: 0, y: 3 * device)).applyingGaussianBlur(sigma: 7 * device)
         frame = shadow.composited(over: frame)
         let tile = 10 * device
-        let squares = gray(0.35).cropped(to: CGRect(x: 0, y: 0, width: tile, height: tile))
-            .composited(over: gray(0.30).cropped(to: CGRect(x: tile, y: 0, width: tile, height: tile)))
-            .composited(over: gray(0.30).cropped(to: CGRect(x: 0, y: tile, width: tile, height: tile)))
-            .composited(over: gray(0.35).cropped(to: CGRect(x: tile, y: tile, width: tile, height: tile)))
+        let base = gray(checkerboardTones.base)
+        let alternate = gray(checkerboardTones.alternate)
+        let squares = alternate.cropped(to: CGRect(x: 0, y: 0, width: tile, height: tile))
+            .composited(over: base.cropped(to: CGRect(x: tile, y: 0, width: tile, height: tile)))
+            .composited(over: base.cropped(to: CGRect(x: 0, y: tile, width: tile, height: tile)))
+            .composited(over: alternate.cropped(to: CGRect(x: tile, y: tile, width: tile, height: tile)))
         let offset = NSAffineTransform()
         offset.translateX(by: rect.minX, yBy: rect.minY)
         let checkerboard = squares.applyingFilter("CIAffineTile", parameters: [kCIInputTransformKey: offset]).cropped(to: rect)
@@ -3413,9 +3472,11 @@ extension CanvasView {
                     height: displayedAsset?.image.height ?? Int(transform.size.height.rounded()),
                     limit: session.transformEdit != nil ? min(2048, steady) : steady)
             }()
+            // While a color adjustment or filter previews, the effects are made from what it shows.
+            let colorPreview = session.colorPreviewLayer(for: displayedLayer, transform: transform)
             if displayedAsset != nil,
-               let effects = session.effectsPreviews.preview(for: displayedLayer, mask: mask, transform: transform,
-                    maskPlacement: session.displayedMaskPlacement(for: layer), completion: { [weak self] in
+               let effects = session.effectsPreviews.preview(for: colorPreview ?? displayedLayer, mask: mask, transform: transform,
+                    maskPlacement: session.displayedMaskPlacement(for: layer), followsPreview: colorPreview != nil, completion: { [weak self] in
                         self?.needsDisplay = true
                     }) {
                 let grown = effects.placement ?? LayerEffectsRenderer.placed(transform, image: effects.image, inset: effects.inset)

@@ -23,7 +23,7 @@ struct PSDConversionSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text(request.title).font(.title2.bold())
+            Text(request.title).font(.title2.bold()).modifier(PanelTitleColor())
             Text(request.isReading ? "正在读取文件，查看需要转换的内容。"
                  : "Compositor 将转换以下 Photoshop 功能。在你继续之前不会应用任何更改。")
                 .foregroundStyle(.secondary)
@@ -52,6 +52,7 @@ struct PSDConversionSheet: View {
         .padding(24)
         .frame(minWidth: 520, minHeight: 360)
         .roundedControls()
+        .panelSurface()
     }
 }
 

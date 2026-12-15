@@ -8,52 +8,52 @@ struct LassoControls: View {
             Text(session.tool == .marquee ? "选框" : session.tool == .wand ? "魔棒" : "套索").font(ToolHeaderStyle.titleFont)
             ScrollView(.horizontal) {
                 HStack(spacing: 12) {
-                if session.tool == .marquee {
-                    Picker("形状", selection: Binding(get: { session.marqueeKind }, set: { kind in
-                        session.cancelLasso()
-                        session.marqueeKind = kind
-                    })) {
-                        ForEach(LassoKind.marqueeChoices, id: \.self) { Text($0.rawValue).tag($0) }
+                    if session.tool == .marquee {
+                        CompositorSegmentedPicker("形状", selection: Binding(get: { session.marqueeKind }, set: { kind in
+                            session.cancelLasso()
+                            session.marqueeKind = kind
+                        }),
+                                                 options: LassoKind.marqueeChoices) {
+                            Text($0.rawValue)
+                        }.fixedSize()
+                        .help("按 M 在矩形和椭圆之间切换")
                     }
-                    .pickerStyle(.segmented).labelsHidden().fixedSize()
-                    .help("按 M 在矩形和椭圆之间切换")
-                }
-                if session.tool == .wand {
-                    Picker("模式", selection: Binding(get: { session.wandMode }, set: { mode in
-                        session.cancelLasso()
-                        session.wandMode = mode
-                    })) {
-                        ForEach(WandMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    if session.tool == .wand {
+                        CompositorSegmentedPicker("模式", selection: Binding(get: { session.wandMode }, set: { mode in
+                            session.cancelLasso()
+                            session.wandMode = mode
+                        }),
+                                                 options: WandMode.allCases) {
+                            Text($0.rawValue)
+                        }.fixedSize()
+                        .help("按 Tab 在魔棒和对象之间切换")
                     }
-                    .pickerStyle(.segmented).labelsHidden().fixedSize()
-                    .help("按 Tab 在魔棒和对象之间切换")
-                }
-                if session.tool == .lasso {
-                    Picker("套索", selection: Binding(get: { session.lassoKind }, set: { kind in
-                        session.cancelLasso()
-                        session.lassoKind = kind
-                    })) {
-                        ForEach(LassoKind.lassoChoices, id: \.self) { Text($0.rawValue).tag($0) }
+                    if session.tool == .lasso {
+                        CompositorSegmentedPicker("套索", selection: Binding(get: { session.lassoKind }, set: { kind in
+                            session.cancelLasso()
+                            session.lassoKind = kind
+                        }),
+                                                 options: LassoKind.lassoChoices) {
+                            Text($0.rawValue)
+                        }.fixedSize()
+                        .help("按 L 在自由和多边形之间切换")
                     }
-                    .pickerStyle(.segmented).labelsHidden().fixedSize()
-                    .help("按 L 在徒手和多边形之间切换")
-                }
-                // Shows held Shift/Option (or an outline's mode) live; clicking sets the choice.
-                Picker("模式", selection: Binding(get: { session.displayedSelectionMode },
-                                                  set: { session.selectionModeChoice = $0 })) {
-                    ForEach(SelectionMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                }
-                .pickerStyle(.segmented).labelsHidden().fixedSize()
-                .help("按住 Shift 添加到选区，按住 Option 从选区减去（仅对当前一次有效）")
-                if session.tool == .wand, session.wandMode == .wand { wandControls }
-                if session.tool == .wand, session.wandMode == .object { objectSelectionControls }
-                // Rectangles snap to whole pixels, so smoothing doesn't apply (as in Photoshop); ellipses curve.
-                if session.tool == .lasso || session.tool == .wand || (session.tool == .marquee && session.marqueeKind == .ellipse) {
-                    Toggle("消除锯齿", isOn: $session.selectionAntialiased)
-                        .help(session.tool == .wand && session.wandMode == .object ? "平滑检测到的对象轮廓；关闭则使用原始像素蒙版" : "平滑选区边缘；关闭则为硬像素边缘")
-                }
-                Divider().frame(height: 18)
-                modifyControls
+                    // Shows held Shift/Option (or an outline's mode) live; clicking sets the choice.
+                    CompositorSegmentedPicker("模式", selection: Binding(get: { session.displayedSelectionMode },
+                                                      set: { session.selectionModeChoice = $0 }),
+                                             options: SelectionMode.allCases) {
+                        Text($0.rawValue)
+                    }.fixedSize()
+                                                      .help("按住 Shift 添加到选区，按住 Option 从选区减去（仅对当前一次有效）")
+                    if session.tool == .wand, session.wandMode == .wand { wandControls }
+                    if session.tool == .wand, session.wandMode == .object { objectSelectionControls }
+                    // Rectangles snap to whole pixels, so smoothing doesn't apply (as in Photoshop); ellipses curve.
+                    if session.tool == .lasso || session.tool == .wand || (session.tool == .marquee && session.marqueeKind == .ellipse) {
+                        Toggle("消除锯齿", isOn: $session.selectionAntialiased)
+                            .help(session.tool == .wand && session.wandMode == .object ? "平滑检测到的对象轮廓；关闭则使用原始像素蒙版" : "平滑选区边缘；关闭则为硬像素边缘")
+                    }
+                    Divider().frame(height: 18)
+                    modifyControls
                 }
             }
             .scrollIndicators(.never)
@@ -85,11 +85,10 @@ struct LassoControls: View {
             }
             .labelsHidden().fixedSize()
             .help("匹配点击的像素，或其周围像素的平均值")
-            Picker("取样", selection: $session.wandSettings.sampleAllLayers) {
-                Text("当前图层").tag(false)
-                Text("所有图层").tag(true)
-            }
-            .pickerStyle(.segmented).labelsHidden().fixedSize()
+            CompositorSegmentedPicker("取样", selection: $session.wandSettings.sampleAllLayers,
+                                     options: [false, true]) {
+                $0 ? Text("所有图层") : Text("当前图层")
+            }.fixedSize()
             .help("仅从当前图层读取颜色，或按显示效果从所有可见图层读取")
             Toggle("连续", isOn: $session.wandSettings.contiguous)
                 .help("只选中与点击处相连的相似像素；关闭则在整个图像中选择")
@@ -98,11 +97,10 @@ struct LassoControls: View {
 
     private var objectSelectionControls: some View {
         HStack(spacing: 12) {
-            Picker("取样", selection: $session.objectSelectionSettings.sampleAllLayers) {
-                Text("当前图层").tag(false)
-                Text("所有图层").tag(true)
-            }
-            .pickerStyle(.segmented).labelsHidden().fixedSize()
+            CompositorSegmentedPicker("取样", selection: $session.objectSelectionSettings.sampleAllLayers,
+                                     options: [false, true]) {
+                $0 ? Text("所有图层") : Text("当前图层")
+            }.fixedSize()
             .help("仅分析当前图层，或按显示效果分析所有可见图层")
             HStack(spacing: 6) {
                 Text("边缘").scrubbable(sensitivity: 1, value: $session.objectSelectionSettings.edgeOffset, range: -10...10)
@@ -228,6 +226,7 @@ struct SelectionAmountSheet: View {
     let operation: EditorSession.SelectionAmountOperation
     @State private var input: String
     @FocusState private var focused: Bool
+    @State private var stepper = ArrowStepper()
 
     init(session: EditorSession, operation: EditorSession.SelectionAmountOperation) {
         self.session = session
@@ -256,6 +255,8 @@ struct SelectionAmountSheet: View {
                 TextField("数量", text: $input)
                     .frame(width: 56).textFieldStyle(.roundedBorder)
                     .multilineTextAlignment(.trailing).focused($focused)
+                    .arrowSteps(editing: focused, stepper: stepper, value: { Double(amount ?? 1) },
+                                change: { input = String(min(maximum, max(1, Int($0.rounded())))) })
                     .unitSuffix("px")
             }
             Text("请输入 1 到 \(maximum) 像素之间的整数。")

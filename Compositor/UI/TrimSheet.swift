@@ -8,11 +8,11 @@ struct TrimSheet: View {
     @State private var trimLeft: Bool = true
     @State private var trimRight: Bool = true
 
-    var body: some View { sheet.roundedControls() }
+    var body: some View { sheet.roundedControls().panelSurface().toggleStyle(.checkbox) }
 
     @ViewBuilder private var sheet: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text("裁切").font(.title2.bold())
+            Text("裁切").font(.title2.bold()).modifier(PanelTitleColor())
 
             VStack(alignment: .leading, spacing: 8) {
                 Text("基于").font(.headline)
