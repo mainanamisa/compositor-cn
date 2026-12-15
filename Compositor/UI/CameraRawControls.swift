@@ -38,7 +38,7 @@ struct CameraRawControls: View {
             ZStack {
                 graph(scope, mode: mode)
                     .frame(height: 110)
-                    .background(Color.black.opacity(0.35))
+                    .background(CompositorAppearance.graphBackground)
                     .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
                 HStack {
                     clipButton(shadows: true)
@@ -75,7 +75,7 @@ struct CameraRawControls: View {
         } label: {
             Image(systemName: "triangle.fill")
                 .font(.caption2)
-                .foregroundStyle(on ? (shadows ? Color.blue : Color.red) : Color.white.opacity(0.55))
+                .foregroundStyle(on ? (shadows ? Color.blue : Color.red) : CompositorAppearance.ink.opacity(0.55))
         }
         .buttonStyle(.plain)
         .help(shadows ? "在预览中以蓝色显示剪切阴影。" : "在预览中以红色显示剪切高光。")
@@ -101,7 +101,7 @@ struct CameraRawControls: View {
                     let row = index / CameraRawScope.scopeSide
                     let amount = min(1, scope.vectorscope[index] / peak)
                     let rect = CGRect(x: CGFloat(column) * cell, y: size.height - CGFloat(row + 1) * cell, width: cell + 0.2, height: cell + 0.2)
-                    context.fill(Path(rect), with: .color(.white.opacity(0.15 + 0.85 * amount)))
+                    context.fill(Path(rect), with: .color(CompositorAppearance.ink.opacity(0.15 + 0.85 * amount)))
                 }
             }
         }
@@ -354,6 +354,9 @@ struct CameraRawControls: View {
                       format: .number.precision(.fractionLength(0...decimals)))
                 .frame(width: 56).textFieldStyle(.roundedBorder).multilineTextAlignment(.trailing)
                 .help(help)
+                .arrowSteps(ArrowStep.step(in: range), value: { raw[keyPath: key] }, change: { stepped in
+                    assign(key, min(range.upperBound, max(range.lowerBound, (stepped * step).rounded() / step)), clipping: nil)
+                })
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(title)

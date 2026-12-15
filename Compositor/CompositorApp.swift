@@ -42,6 +42,31 @@ struct CompositorApp: App {
                             }
                         }
                             .configuredKeyboardShortcut("z", modifiers: [.command, .shift])
+                    } else if session.filterEdit != nil {
+                        // A filter's panel has its own undo, of its settings, apart from the document's. A field being
+                        // typed in gives up its typing first, so it shows the settings undone.
+                        Button("Undo") {
+                            NSApp.keyWindow?.makeFirstResponder(nil)
+                            session.undoFilterChange()
+                        }
+                            .configuredKeyboardShortcut("z").disabled(!session.canUndoFilterChange)
+                        Button("Redo") {
+                            NSApp.keyWindow?.makeFirstResponder(nil)
+                            session.redoFilterChange()
+                        }
+                            .configuredKeyboardShortcut("z", modifiers: [.command, .shift]).disabled(!session.canRedoFilterChange)
+                    } else if session.hueSaturation != nil {
+                        // Hue/Saturation's panel undoes its own settings too.
+                        Button("Undo") {
+                            NSApp.keyWindow?.makeFirstResponder(nil)
+                            session.undoHueSaturationChange()
+                        }
+                            .configuredKeyboardShortcut("z").disabled(!session.canUndoHueSaturationChange)
+                        Button("Redo") {
+                            NSApp.keyWindow?.makeFirstResponder(nil)
+                            session.redoHueSaturationChange()
+                        }
+                            .configuredKeyboardShortcut("z", modifiers: [.command, .shift]).disabled(!session.canRedoHueSaturationChange)
                     } else {
                         // A Save or Open panel's name field undoes its own typing (see `isEditingText`).
                         Button(session.history.canUndo ? "撤销 \(session.history.undoName)" : "撤销") {
@@ -99,6 +124,10 @@ struct CompositorApp: App {
                         .disabled(session.document == nil || !applicationDelegate.projects.canStart)
                     Divider()
                     Button("关闭项目") {
+                        if let window = NSApp.keyWindow, window.identifier == SettingsWindowMarker.identifier {
+                            window.close()
+                            return
+                        }
                         if let window = applicationDelegate.projects.window {
                             Task { await applicationDelegate.projects.close(window) }
                         }
@@ -180,7 +209,7 @@ struct CompositorApp: App {
                                 Toggle("距离", isOn: Binding(get: { session.showsDistances }, set: { session.showsDistances = $0 }))
                                     .disabled(session.document == nil)
                             }
-                            Button("网格设置…") { Task { await applicationDelegate.projects.gridSettings() } }
+                            Button("网格设置…") { applicationDelegate.projects.gridSettings() }
                                 .disabled(session.document == nil)
                             Toggle("标尺", isOn: Binding(get: { session.showsRulers }, set: { session.showsRulers = $0 }))
                                 .configuredKeyboardShortcut("r").disabled(session.document == nil)
@@ -209,6 +238,7 @@ struct CompositorApp: App {
                     // place in the app menu without the shortcut.
                     CommandGroup(replacing: .appVisibility) {
                         Button("隐藏 Compositor") { NSApp.hide(nil) }
+                            .assignableShortcut("隐藏 Compositor")
                         Button("隐藏其他") { NSApp.hideOtherApplications(nil) }
                             .configuredKeyboardShortcut("h", modifiers: [.command, .option])
                         Button("全部显示") { NSApp.unhideAllApplications(nil) }
@@ -248,7 +278,6 @@ struct CompositorApp: App {
                 }
                 CommandGroup(after: .pasteboard) {
                     Divider()
-                    Button("键盘快捷键…") { ShortcutSettings.shared.show() }
                     // Photoshop's fill shortcuts; in a text field they keep their text meaning.
                     Button("用前景色填充") {
                         if NSApp.isEditingText {
@@ -435,7 +464,7 @@ struct CompositorApp: App {
             }
 
         Settings {
-            PreferencesView()
+            CompositorSettingsView().roundedControls()
         }
     }
 
@@ -523,6 +552,7 @@ extension AdjustmentKind {
 extension LayerEffectKind {
     var displayName: String {
         switch self {
+        case .fill: return "填充"
         case .stroke: return "描边"
         case .shadow: return "投影"
         case .colorOverlay: return "颜色叠加"

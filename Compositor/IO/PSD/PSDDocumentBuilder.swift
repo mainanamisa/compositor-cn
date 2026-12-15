@@ -43,7 +43,8 @@ nonisolated enum PSDDocumentBuilder {
             if record.kind == .smartObject {
                 notes.append("智能对象已栅格化，链接内容无法再编辑")
             }
-            if record.kind == .effects {
+            notes.append(contentsOf: record.effectNotes)
+            if record.kind == .effects, record.effects == nil, record.effectNotes.isEmpty {
                 notes.append("图层效果已被丢弃，外观可能有所不同")
             }
             if record.kind == .vector {
@@ -116,6 +117,7 @@ nonisolated enum PSDDocumentBuilder {
             } else if record.mask != nil {
                 conversions.append(PSDConversion(layerName: record.name, message: "图层蒙版无法转换为 8 位灰度，已跳过"))
             }
+            if !layer.isGroup, layer.asset != nil { layer.effects = record.effects }
             layers.append(layer)
         }
         let idToIndex = Dictionary(uniqueKeysWithValues: layers.enumerated().map { ($0.element.id, $0.offset) })
@@ -140,8 +142,10 @@ nonisolated enum PSDDocumentBuilder {
                          layers: layers, conversions: conversions)
     }
 
+    /// A 16-bit file's layers stay 16-bit (`DeepLayer`).
     private static func imported(_ image: CGImage, name: String) throws -> ImportedImage {
-        ImportedImage(image: image, thumbnail: try PixelAdjust.thumbnail(of: image), name: name)
+        if image.bitsPerComponent > 8 { return try DeepLayer.asset(image, name: name) }
+        return ImportedImage(image: image, thumbnail: try PixelAdjust.thumbnail(of: image), name: name)
     }
 }
 

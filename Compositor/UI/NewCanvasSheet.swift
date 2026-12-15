@@ -62,6 +62,7 @@ nonisolated enum NewCanvasBackground: String, CaseIterable, Sendable {
 }
 
 struct NewCanvasSheet: View {
+    @Environment(\.colorScheme) private var colorScheme
     let session: EditorSession
     var onOpen: (() -> Void)? = nil
     var onOpenRecent: ((URL) -> Void)? = nil
@@ -233,7 +234,10 @@ struct NewCanvasSheet: View {
                     .accessibilityIdentifier(title.lowercased() + "Input")
                 Text(unit.rawValue).foregroundStyle(.secondary)
             }
-            .padding(12).background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 7))
+            // In Light, white at 60% over the surround: a gray field read as disabled, and solid white glared. Dark keeps
+            // its faint tint.
+            .padding(12).background(colorScheme == .light ? AnyShapeStyle(Color.white.opacity(0.6)) : AnyShapeStyle(.quaternary.opacity(0.5)),
+                                    in: RoundedRectangle(cornerRadius: 7))
         }
     }
 }

@@ -8,6 +8,7 @@ final class ProjectController {
     weak var window: NSWindow?
     weak var workspace: ProjectWorkspace?
     private var saveGeneration = 0
+    private lazy var gridPanel = FloatingPanelController(name: "gridSettings")
     /// Keeps the document in step with its package when something else writes it. See ProjectController+ExternalChanges.
     let externalChanges = ExternalChangeState()
     var canStart: Bool {
@@ -159,6 +160,7 @@ final class ProjectController {
                 let sheet = NSWindow()
                 sheet.styleMask = [.titled, .fullSizeContentView]
                 sheet.title = "导出为"
+                sheet.titleVisibility = .hidden
                 sheet.contentViewController = NSHostingController(rootView: ExportAsSheet(
                     raster: raster, deepRaster: deepRaster, hdrRaster: hdrRaster, snapshot: snapshot, session: session,
                     format: exportedFormat ?? Self.startingFormat(source: session.sourceImageURL, projectURL: session.projectURL)) { chosen in
@@ -224,6 +226,7 @@ final class ProjectController {
             let sheet = NSWindow()
             sheet.styleMask = [.titled, .fullSizeContentView]
             sheet.title = "画布大小"
+            sheet.titleVisibility = .hidden
             sheet.contentViewController = NSHostingController(rootView: CanvasSizeSheet(document: document, session: session) { options in
                 window.endSheet(sheet)
                 sheet.orderOut(nil)
@@ -246,6 +249,7 @@ final class ProjectController {
             let sheet = NSWindow()
             sheet.styleMask = [.titled, .fullSizeContentView]
             sheet.title = "图像大小"
+            sheet.titleVisibility = .hidden
             sheet.contentViewController = NSHostingController(rootView: ImageSizeSheet(document: document) { options in
                 window.endSheet(sheet)
                 sheet.orderOut(nil)
@@ -268,6 +272,7 @@ final class ProjectController {
             let sheet = NSWindow()
             sheet.styleMask = [.titled, .fullSizeContentView]
             sheet.title = "裁切"
+            sheet.titleVisibility = .hidden
             sheet.contentViewController = NSHostingController(rootView: TrimSheet { options in
                 window.endSheet(sheet)
                 sheet.orderOut(nil)
@@ -287,30 +292,37 @@ final class ProjectController {
 
     /// View > Grid Settings…: changes only how the grid is drawn and snapped to, so nothing is saved or undone. The
     /// grid shows while the sheet is open, changing as it's edited, and goes back to how it was on Cancel.
-    func gridSettings() async {
-        guard let window, window.attachedSheet == nil else { return }
-        let original = (grid: session.layoutGrid, appearance: session.gridAppearance, shown: session.showsGrid)
-        session.showsGrid = true
-        let settings: (LayoutGrid, GridAppearance)? = await withCheckedContinuation { continuation in
-            let sheet = NSWindow()
-            sheet.styleMask = [.titled, .fullSizeContentView]
-            sheet.title = "网格"
-            sheet.contentViewController = NSHostingController(rootView: GridSettingsSheet(
-                session: session, grid: original.grid, appearance: original.appearance,
-                preview: { [session] grid, appearance in
-                    session.layoutGrid = grid
-                    session.gridAppearance = appearance
-                }) { settings in
-                    window.endSheet(sheet)
-                    sheet.orderOut(nil)
-                    sheet.contentViewController = nil
-                    continuation.resume(returning: settings)
-                })
-            window.beginSheet(sheet)
+    func gridSettings() {
+        guard let window, window.attachedSheet == nil, session.document != nil else { return }
+        if session.gridPreview != nil {
+            gridPanel.bringToFront()
+            return
         }
-        session.showsGrid = original.shown
-        session.layoutGrid = settings?.0 ?? original.grid
-        session.gridAppearance = settings?.1 ?? original.appearance
+        guard canStart else { return }
+        session.gridPreview = (session.layoutGrid, session.gridAppearance)
+        gridPanel.onClose = { [weak self] in self?.cancelGridSettings() }
+        gridPanel.show(title: "Grid Settings", content: GridSettingsSheet(
+            session: session, grid: session.layoutGrid, appearance: session.gridAppearance,
+            preview: { [session] grid, appearance in
+                guard session.gridPreview != nil else { return }
+                session.gridPreview = (grid, appearance)
+            }, finish: { [weak self] settings in
+                guard let self, self.session.gridPreview != nil else { return }
+                if let (grid, appearance) = settings {
+                    self.session.layoutGrid = grid
+                    self.session.gridAppearance = appearance
+                }
+                self.cancelGridSettings()
+            }))
+    }
+
+    func cancelGridSettings() {
+        guard session.gridPreview != nil else { return }
+        if session.colorPicker?.target == .dialog(title: GridSettingsSheet.colorPickerTitle) {
+            session.closeColorPicker(commit: false)
+        }
+        session.gridPreview = nil
+        gridPanel.close()
     }
 
 
@@ -452,12 +464,19 @@ final class ProjectController {
         return await confirmReplacement()
     }
 
+    /// What the close prompt calls the document: the saved project, or before that the name its tab shows (the image
+    /// it was opened from, an artboard's, or Untitled), so it never asks about an Untitled the tab doesn't show.
+    var savePromptName: String {
+        session.projectURL?.lastPathComponent
+            ?? workspace?.tabs.first { $0.controller === self }?.defaultName ?? "未命名"
+    }
+
     private func confirmReplacement() async -> Bool {
         // A save still writing finishes before the project can be closed or replaced, so its file is never cut short.
         await finishWriting()
         guard session.isModified, session.document != nil else { return true }
         let alert = NSAlert()
-        alert.messageText = "存储对 \(session.projectURL?.lastPathComponent ?? "未命名") 的更改？"
+        alert.messageText = "存储对 \(savePromptName) 的更改？"
         alert.informativeText = "如果不存储，所做的更改将会丢失"
         alert.addButton(withTitle: "存储")
         alert.addButton(withTitle: "取消")
@@ -557,6 +576,6 @@ enum ExportFormat: String, CaseIterable {
     /// CGPDFContext, the EXR writer and PSDWriter. Probing replaces CGImageDestinationGetTypeIDs(), which the macOS 27
     /// SDK removed from the headers; a destination for an unsupported type fails to create.
     static var available: [ExportFormat] {
-        allCases.filter { $0 == .pdf || $0 == .exr || $0 == .psd || CGImageDestinationCreateWithData(NSMutableData(), $0.type.identifier as CFString, 1, nil) != nil }
+        allCases.filter { $0 == .pdf || $0 == .exr || $0 == .psd || $0 == .webp || CGImageDestinationCreateWithData(NSMutableData(), $0.type.identifier as CFString, 1, nil) != nil }
     }
 }

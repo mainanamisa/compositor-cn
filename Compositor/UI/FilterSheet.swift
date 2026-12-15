@@ -68,11 +68,11 @@ struct FilterSheet: View {
             case .removeBackground:
                 Text("将背景隐藏到图层蒙版之后，保留前景主体。像素不会被删除，随时可以重新绘制背景。")
                     .fixedSize(horizontal: false, vertical: true)
-                Picker("质量", selection: Binding(get: { settings.backgroundQuality },
-                                                     set: { new in update { $0.backgroundQuality = new } })) {
-                    ForEach(BackgroundQuality.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                CompositorSegmentedPicker("质量", selection: Binding(get: { settings.backgroundQuality },
+                                                     set: { new in update { $0.backgroundQuality = new } }),
+                                         options: BackgroundQuality.allCases) {
+                    Text($0.rawValue)
                 }
-                .pickerStyle(.segmented).labelsHidden()
                 .help("“基本”速度更快；“高级”会参照图层自身细节优化蒙版，适合毛发")
                 if settings.backgroundQuality == .advanced {
                     control("优化", \.refineEdges, range: 0...40, unit: "px", decimals: 0, logarithmic: false)
@@ -94,11 +94,10 @@ struct FilterSheet: View {
                     .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 10) {
                     Text("形状")
-                    Picker("形状", selection: flag(\.progressiveRadial)) {
-                        Text("线性").tag(false)
-                        Text("径向").tag(true)
-                    }
-                    .pickerStyle(.segmented).labelsHidden().fixedSize()
+                    CompositorSegmentedPicker("形状", selection: flag(\.progressiveRadial),
+                                             options: [false, true]) {
+                        $0 ? Text("径向") : Text("线性")
+                    }.fixedSize()
                     .help("线性沿线条方向渐变模糊；径向保持起点清晰、向外逐渐模糊")
                 }
                 control("起点", \.progressiveFrom, range: 0...250, unit: "px", decimals: 1, logarithmic: false)
@@ -110,11 +109,10 @@ struct FilterSheet: View {
             case .rgbSplit:
                 HStack(spacing: 10) {
                     Text("形状")
-                    Picker("形状", selection: flag(\.rgbSplitRadial)) {
-                        Text("线性").tag(false)
-                        Text("径向").tag(true)
-                    }
-                    .pickerStyle(.segmented).labelsHidden().fixedSize()
+                    CompositorSegmentedPicker("形状", selection: flag(\.rgbSplitRadial),
+                                             options: [false, true]) {
+                        $0 ? Text("径向") : Text("线性")
+                    }.fixedSize()
                     .help("线性沿一个方向错位颜色；径向从中心向外错位，中心保持清晰")
                 }
                 if settings.rgbSplitRadial {
@@ -142,11 +140,10 @@ struct FilterSheet: View {
                 control("数量", \.amount, range: 0.1...400, unit: "%", decimals: 1, logarithmic: true)
                 HStack(spacing: 10) {
                     Text("分布")
-                    Picker("分布", selection: flag(\.gaussian)) {
-                        Text("平均").tag(false)
-                        Text("高斯").tag(true)
+                    CompositorSegmentedPicker("分布", selection: flag(\.gaussian),
+                                             options: [false, true]) {
+                        $0 ? Text("高斯") : Text("平均")
                     }
-                    .pickerStyle(.segmented).labelsHidden()
                 }
                 Toggle("单色", isOn: flag(\.monochromatic))
             case .dither:
@@ -492,10 +489,10 @@ struct FilterSheet: View {
             control("角度", \.lens.starAngle, range: -180...180, unit: "°", decimals: 0, logarithmic: false)
             HStack(spacing: 10) {
                 Text("星芒数")
-                Picker("星芒数", selection: Binding(get: { settings.lens.starPoints }, set: { new in update { $0.lens.starPoints = new } })) {
-                    ForEach(LensEffectSettings.starPointChoices, id: \.self) { Text("\($0)").tag($0) }
-                }
-                .pickerStyle(.segmented).labelsHidden().fixedSize()
+                CompositorSegmentedPicker("星芒数", selection: Binding(get: { settings.lens.starPoints }, set: { new in update { $0.lens.starPoints = new } }),
+                                         options: LensEffectSettings.starPointChoices) {
+                    Text("\($0)")
+                }.fixedSize()
                 .help("每个光源的星芒数量，如同镜头光圈叶片形成的效果")
             }
         case .mist:
@@ -517,11 +514,10 @@ struct FilterSheet: View {
                 .help("像玻璃棱镜一样分离每个重影的红蓝通道；设为 0 时重影清晰无色散")
             HStack(spacing: 10) {
                 Text("方向")
-                Picker("方向", selection: Binding(get: { settings.lens.prismBothWays }, set: { new in update { $0.lens.prismBothWays = new } })) {
-                    Text("单侧").tag(false)
-                    Text("双侧").tag(true)
-                }
-                .pickerStyle(.segmented).labelsHidden().fixedSize()
+                CompositorSegmentedPicker("方向", selection: Binding(get: { settings.lens.prismBothWays }, set: { new in update { $0.lens.prismBothWays = new } }),
+                                         options: [false, true]) {
+                    $0 ? Text("双侧") : Text("单侧")
+                }.fixedSize()
                 .help("重影只出现在画面一侧，或向两侧展开")
             }
         case .bokeh:
@@ -587,8 +583,8 @@ struct FilterSheet: View {
             TextField(title, value: Binding(get: { settings[keyPath: key] }, set: { value in update { $0[keyPath: key] = value } }),
                       format: .number.precision(.fractionLength(0...decimals)))
                 .frame(width: 56).textFieldStyle(.roundedBorder).multilineTextAlignment(.trailing)
-                // Up and Down step it by its last digit: 1 for a whole number, as Color Balance's.
-                .arrowSteps(1 / step, value: { settings[keyPath: key] }, change: { stepped in
+                // Up and Down step it by 1, or less where the range is narrow.
+                .arrowSteps(ArrowStep.step(in: range), value: { settings[keyPath: key] }, change: { stepped in
                     update { $0[keyPath: key] = min(range.upperBound, max(range.lowerBound, (stepped * step).rounded() / step)) }
                 })
                 .unitSuffix(unit)

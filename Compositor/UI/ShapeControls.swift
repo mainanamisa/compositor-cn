@@ -18,13 +18,13 @@ struct ShapeControls: View {
     var body: some View {
         HStack(spacing: 12) {
             Text("形状").font(ToolHeaderStyle.titleFont)
-            Picker("形状", selection: Binding(get: { session.shapeKind }, set: { kind in
+            CompositorSegmentedPicker("形状", selection: Binding(get: { session.shapeKind }, set: { kind in
                 session.cancelShape()
                 session.shapeKind = kind
-            })) {
-                ForEach(ShapeKind.allCases, id: \.self) { Text($0.displayName).tag($0) }
-            }
-            .pickerStyle(.segmented).labelsHidden().fixedSize()
+            }),
+                                     options: ShapeKind.allCases) {
+                Text($0.displayName)
+            }.fixedSize()
             .help("按 Shift-U（或 Tab）在矩形、椭圆和直线之间切换")
             HStack(spacing: 6) {
                 Text(showsStroke ? "填充" : "颜色")

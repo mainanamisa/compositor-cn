@@ -92,7 +92,7 @@ struct ShortcutDefinition: Identifiable {
             entry("关闭项目", "w", 1, menu: true), entry("适合画布", "0", 1, menu: true), entry("命令面板", "f", 1, menu: true),
             entry("实际像素", "1", 1, menu: true), entry("放大", "=", 1, menu: true),
             entry("缩小", "-", 1, menu: true), entry("显示变换控件", "h", 1, menu: true),
-            entry("隐藏 Compositor", "h", 3, menu: true), entry("剪切", "x", 1, menu: true),
+            entry("隐藏其他", "h", 3, menu: true), entry("剪切", "x", 1, menu: true),
             entry("拷贝", "c", 1, menu: true), entry("合并拷贝", "c", 9, menu: true),
             entry("粘贴", "v", 1, menu: true), entry("填充前景色", "\u{7f}", 2, menu: true),
             entry("填充背景色", "\u{7f}", 1, menu: true), entry("内容识别填充", "\u{7f}", 8, menu: true),
@@ -112,6 +112,8 @@ struct ShortcutDefinition: Identifiable {
             // No key by default, so they aren't hit by mistake; Photoshop's are ⌘Y and ⇧⌘Y.
             .init(title: "CMYK 校样颜色", group: "菜单", original: .unassigned),
             .init(title: "CMYK 色域警告", group: "菜单", original: .unassigned),
+            // ⌘H belongs to Show Transform Controls, so Hide ships without a key.
+            .init(title: "隐藏 Compositor", group: "菜单", original: .unassigned),
         ]
         for (title, key) in [("仅画布：全屏黑底，隐藏面板（Esc 也可退出）", "f"), ("选择工具", "a"), ("移动 / 变换工具", "v"), ("抓手工具", "h"),
             ("缩放工具", "z"), ("画笔工具", "b"), ("橡皮擦", "e"), ("污点修复", "j"),
@@ -147,14 +149,23 @@ struct ShortcutDefinition: Identifiable {
 final class ShortcutSettings {
     static let shared = ShortcutSettings()
     private(set) var overrides: [String: ShortcutChord] = [:]
-    @ObservationIgnored private let panel = FloatingPanelController(name: "keyboardShortcuts")
     private static let storageKey = "keyboardShortcuts.v1"
+    private static let hideOthersMovedKey = "keyboardShortcuts.hideOthersMoved"
     private let defaults: UserDefaults
     /// `defaults` is the app's own everywhere but tests, which use a throwaway suite.
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         guard let data = defaults.data(forKey: Self.storageKey),
-              let saved = try? JSONDecoder().decode([String: ShortcutChord].self, from: data) else { return }
+              var saved = try? JSONDecoder().decode([String: ShortcutChord].self, from: data) else { return }
+        // Before 1.8.4 the list called ⌥⌘H's command Hide Compositor, though it was Hide Others: a key saved under that
+        // name was given to Hide Others, so it moves there once.
+        if !defaults.bool(forKey: Self.hideOthersMovedKey) {
+            defaults.set(true, forKey: Self.hideOthersMovedKey)
+            if let chord = saved.removeValue(forKey: "Menus:Hide Compositor") {
+                saved["Menus:Hide Others"] = chord
+                if let moved = try? JSONEncoder().encode(saved) { defaults.set(moved, forKey: Self.storageKey) }
+            }
+        }
         // Saved shortcuts are taken one at a time, keeping each that still fits: one for a command that has since gone,
         // or one a new default now takes, drops alone rather than taking every other saved shortcut with it.
         let known = Set(ShortcutDefinition.all.map(\.id))
@@ -185,15 +196,10 @@ final class ShortcutSettings {
         guard let definition = ShortcutDefinition.all.first(where: { !$0.isMenu && $0.original == original }) else { return original }
         return chord(definition)
     }
-    func show() {
-        panel.show(title: "键盘快捷键", content: KeyboardShortcutsSheet(settings: self))
-    }
-    func close() { panel.close() }
     func save(_ values: [String: ShortcutChord]) {
         guard Self.problem(in: values) == nil, let data = try? JSONEncoder().encode(values) else { return }
         overrides = values
         defaults.set(data, forKey: Self.storageKey)
-        close()
     }
     static func problem(in values: [String: ShortcutChord]) -> String? {
         var assigned: [ShortcutChord: String] = [:]
@@ -263,12 +269,15 @@ extension View {
     }
 }
 
-private struct KeyboardShortcutsSheet: View {
+struct KeyboardShortcutsSettings: View {
     let settings: ShortcutSettings
     @State private var draft: [String: ShortcutChord]
     @State private var search = ""
     @State private var recording: String?
     init(settings: ShortcutSettings) { self.settings = settings; _draft = State(initialValue: settings.overrides) }
+    private func matches(in group: String) -> [ShortcutDefinition] {
+        ShortcutDefinition.all.filter { $0.group == group && (search.isEmpty || $0.title.localizedCaseInsensitiveContains(search)) }
+    }
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("点击一个快捷键，然后按下新的组合键；按 ⊗ 可移除。存储后生效。")
@@ -276,9 +285,10 @@ private struct KeyboardShortcutsSheet: View {
             TextField("搜索快捷键", text: $search).textFieldStyle(.roundedBorder)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 6) {
-                    ForEach(["菜单", "画布与图层", "文字编辑"], id: \.self) { group in
+                    // A search shows only the groups it finds something in.
+                    ForEach(["菜单", "画布与图层", "文字编辑"].filter { !matches(in: $0).isEmpty }, id: \.self) { group in
                         Text(group).font(.headline).padding(.top, 8)
-                        ForEach(ShortcutDefinition.all.filter { $0.group == group && (search.isEmpty || $0.title.localizedCaseInsensitiveContains(search)) }) { definition in
+                        ForEach(matches(in: group)) { definition in
                             HStack {
                                 Text(definition.title)
                                 Spacer()
@@ -304,12 +314,15 @@ private struct KeyboardShortcutsSheet: View {
                             }
                         }
                     }
-                    Divider().padding(.vertical, 8)
-                    Text("上下文按键与鼠标手势").font(.headline)
-                    Text("文本框保留标准 macOS 编辑按键。对话框共用上面的“应用/取消”快捷键。数字输入框使用上/下方向键，按住 Shift 步进更大。标准 macOS 快捷键包括 ⌘Q 退出、⌃⌘F 全屏。快捷键编辑器本身在未录制时始终使用 Return 存储、Esc 取消。")
-                    Text("在绘画工具中按住 Option 可临时切换为吸管。Shift 约束形状/移动方向或添加到选区；Option 从选区减去或从中心绘制。Command 拖动移动所选像素；Command-Option 拖动拷贝所选像素。Option 拖动复制图层/组/效果；Option 点击图层边界切换剪贴蒙版。Command 点击缩略图载入选区。Control 暂时忽略对齐。右键拖动调整画笔大小。修饰键加鼠标的手势不可修改。")
+                    // The fixed keys and gestures are the end of the full list, not a search result.
+                    if search.isEmpty {
+                        Divider().padding(.vertical, 8)
+                        Text("上下文按键与鼠标手势").font(.headline)
+                        Text("文本框保留标准 macOS 编辑按键。对话框共用上面的“应用/取消”快捷键。数字输入框使用上/下方向键，按住 Shift 步进更大。标准 macOS 快捷键包括 ⌘Q 退出、⌃⌘F 全屏。")
+                        Text("在绘画工具中按住 Option 可临时切换为吸管。Shift 约束形状/移动方向或添加到选区；Option 从选区减去或从中心绘制。Command 拖动移动所选像素；Command-Option 拖动拷贝所选像素。Option 拖动复制图层/组/效果；Option 点击图层边界切换剪贴蒙版。Command 点击缩略图载入选区。Control 暂时忽略对齐。右键拖动调整画笔大小。修饰键加鼠标的手势不可修改。")
+                    }
                 }.padding(.trailing, 8)
-            }.frame(height: 465)
+            }
             // Only a conflict takes room here; an empty line left a wide gap above the buttons.
             if let problem = ShortcutSettings.problem(in: draft) {
                 Text(problem)
@@ -320,26 +333,28 @@ private struct KeyboardShortcutsSheet: View {
             HStack {
                 Button("恢复默认") { recording = nil; draft = [:] }
                 Spacer()
-                Button("取消") { settings.close() }.keyboardShortcut(.cancelAction)
+                Button("恢复更改") { recording = nil; draft = settings.overrides }
+                    .disabled(recording == nil && draft == settings.overrides)
                 Button("存储") { settings.save(draft) }.keyboardShortcut(.defaultAction)
                     .buttonStyle(.borderedProminent)
-                    .disabled(recording != nil || ShortcutSettings.problem(in: draft) != nil)
+                    .disabled(recording != nil || draft == settings.overrides || ShortcutSettings.problem(in: draft) != nil)
             }
-        }.padding(24).frame(width: 660).fixedSize()
+        }.padding(24)
     }
 }
 
-private struct ShortcutRecorder: NSViewRepresentable {
+struct ShortcutRecorder: NSViewRepresentable {
     let chord: ShortcutChord
     let recording: Bool
     let start: () -> Void
     let finish: (ShortcutChord?) -> Void
     func makeNSView(context: Context) -> RecorderButton { RecorderButton() }
     func updateNSView(_ button: RecorderButton, context: Context) {
-        button.start = start; button.finish = finish; button.recording = recording
+        button.start = start; button.finish = finish
+        button.recording = recording && context.environment.isEnabled
         button.title = recording ? "请按键…" : chord.label
         button.setAccessibilityLabel(recording ? "请按下快捷键" : chord.label)
-        if recording, button.window?.firstResponder !== button { button.window?.makeFirstResponder(button) }
+        if button.recording, button.window?.firstResponder !== button { button.window?.makeFirstResponder(button) }
     }
     final class RecorderButton: NSButton {
         var start: (() -> Void)?
